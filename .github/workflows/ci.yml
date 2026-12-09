@@ -67,3 +67,6 @@ jobs:
 
   privacy:
     uses: kjiwa/.github/.github/workflows/privacy.yml@main
+
+  one-language:
+    uses: kjiwa/.github/.github/workflows/one-language.yml@main
