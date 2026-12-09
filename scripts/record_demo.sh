@@ -6,7 +6,6 @@ readonly REPO_ROOT
 readonly FRAMES_DIR="$REPO_ROOT/assets/demo_frames.png"
 readonly OUTPUT_GIF="$REPO_ROOT/assets/demo.gif"
 WORK_DIR=""
-MOCK_PORT=""
 
 # shellcheck source=demo/mock.sh
 . "$REPO_ROOT/demo/mock.sh"
@@ -29,9 +28,7 @@ _require_cli() {
 }
 
 _cleanup() {
-  if [ -n "$MOCK_PORT" ]; then
-    mock_stop "$MOCK_PORT" || printf 'could not stop the mock camera\n' >&2
-  fi
+  mock_stop
   if [ -n "$WORK_DIR" ]; then
     rm -rf "$WORK_DIR"
   fi
@@ -57,14 +54,14 @@ _render_gif() {
 }
 
 main() {
-  _require_tools python3 curl vhs ffmpeg
+  _require_tools python3 vhs ffmpeg
   _require_cli
   cd "$REPO_ROOT"
   trap _cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/amcrest-demo.XXXXXX")
-  MOCK_PORT=$(mock_start 0 "$WORK_DIR/mock.port")
+  mock_start "$WORK_DIR/mock.port"
   mkdir -p "${OUTPUT_GIF%/*}"
   _record_frames "$MOCK_PORT"
   _render_gif

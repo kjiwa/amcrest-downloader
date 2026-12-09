@@ -3,7 +3,6 @@ import http.server
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import urllib.parse
 from datetime import datetime, timezone
@@ -65,7 +64,6 @@ class MockCameraHandler(http.server.BaseHTTPRequestHandler):
         routes = {
             "/cgi-bin/mediaFileFind.cgi": self._media_file_find,
             "/cgi-bin/global.cgi": self._current_time,
-            "/shutdown": self._shutdown,
         }
         routes.get(url.path, self._not_found)(urllib.parse.parse_qs(url.query))
 
@@ -94,10 +92,6 @@ class MockCameraHandler(http.server.BaseHTTPRequestHandler):
     def _current_time(self, query: dict[str, list[str]]) -> None:
         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         self._send_text(f"result={now}\r\n")
-
-    def _shutdown(self, query: dict[str, list[str]]) -> None:
-        self._send_text("bye\r\n")
-        threading.Thread(target=self.server.shutdown).start()
 
     def _ok(self, query: dict[str, list[str]]) -> None:
         self._send_text("OK\r\n")

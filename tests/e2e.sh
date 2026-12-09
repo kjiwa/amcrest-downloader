@@ -5,7 +5,6 @@ REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 readonly REPO_ROOT
 readonly OUTPUT_NAME="e2e.mp4"
 WORK_DIR=""
-MOCK_PORT=""
 
 # shellcheck source=demo/mock.sh
 . "$REPO_ROOT/demo/mock.sh"
@@ -20,9 +19,7 @@ _require_tools() {
 }
 
 _cleanup() {
-  if [ -n "$MOCK_PORT" ]; then
-    mock_stop "$MOCK_PORT" || printf 'could not stop the mock camera\n' >&2
-  fi
+  mock_stop
   if [ -n "$WORK_DIR" ]; then
     rm -rf "$WORK_DIR"
   fi
@@ -44,13 +41,13 @@ _verify_clip() {
 }
 
 main() {
-  _require_tools amcrest-downloader python3 curl ffmpeg ffprobe
+  _require_tools amcrest-downloader python3 ffmpeg ffprobe
   cd "$REPO_ROOT"
   trap _cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/amcrest-e2e.XXXXXX")
-  MOCK_PORT=$(mock_start 0 "$WORK_DIR/mock.port")
+  mock_start "$WORK_DIR/mock.port"
   _download_clip "$MOCK_PORT" "$WORK_DIR"
   _verify_clip "$WORK_DIR/$OUTPUT_NAME"
   printf 'e2e ok\n'

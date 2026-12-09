@@ -69,7 +69,10 @@ class AmcrestClient:
         return f"{parsed.scheme}://{host_str}"
 
     def _with_scheme(self, host: str, ssl: bool) -> str:
-        if host.startswith(("http://", "https://")):
+        if "://" in host:
+            scheme = host.split("://", 1)[0].lower()
+            if scheme not in ("http", "https"):
+                raise ValueError(f"Unsupported camera URL scheme '{scheme}'; use http or https")
             return host
         # urlsplit reads the colons of an unbracketed IPv6 address as a port separator.
         if host.count(":") > 1 and not host.startswith("["):

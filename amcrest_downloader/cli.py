@@ -66,6 +66,8 @@ def _format_size(size_bytes: int) -> str:
 
 
 def _with_video_extension(output_file: Path, default_format: str) -> tuple[Path, str]:
+    if not output_file.name:
+        raise ValueError("--output-file must name a file")
     if not output_file.suffix:
         return output_file.with_name(f"{output_file.name}.{default_format}"), default_format
 
@@ -225,9 +227,9 @@ class CLI:
         if not args.list_only:
             VideoMerger.require_ffmpeg()
 
-        password = self._resolve_password(args.password)
         time_range = self._parse_time_range(args.start, args.end)
         target = None if args.list_only else self._output_target(args, time_range)
+        password = self._resolve_password(args.password)
 
         with self._create_client(args, password) as client:
             search_range = self._to_camera_range(client, time_range)

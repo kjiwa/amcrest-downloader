@@ -729,6 +729,33 @@ class TestCLI(unittest.TestCase):
         self.assertFalse((self.temp_dir / ".amcrest_download").exists())
 
 
+class TestOutputFileErrors(unittest.TestCase):
+    ARGS = ["--host", "cam", "-u", "admin", "--start", "2026-01-16T08:00:00"]
+    ARGS += ["--end", "2026-01-16T09:00:00"]
+
+    def _run(self, output_file):
+        stderr = io.StringIO()
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("shutil.which", return_value="/usr/bin/ffmpeg"),
+            patch("getpass.getpass") as prompt,
+            patch("sys.stderr", stderr),
+        ):
+            code = CLI().run([*self.ARGS, "--output-file", output_file])
+        return code, stderr.getvalue(), prompt
+
+    def test_bad_output_file_fails_before_the_password_prompt(self):
+        code, _, prompt = self._run("clip.video")
+        self.assertEqual(code, 1)
+        prompt.assert_not_called()
+
+    def test_output_file_without_a_name_names_the_flag(self):
+        for value in ("", ".", "/"):
+            code, stderr, _ = self._run(value)
+            self.assertEqual(code, 1)
+            self.assertIn("--output-file must name a file", stderr)
+
+
 class TestConfigureLogging(unittest.TestCase):
     def tearDown(self):
         for handler in logging.getLogger().handlers:

@@ -37,6 +37,13 @@ class TestVideoMerger(unittest.TestCase):
         self.assertIn("clip'\\''1.mp4", content)
 
     @patch("subprocess.run")
+    def test_merge_succeeds_when_the_concat_file_cannot_be_removed(self, mock_run):
+        clip = self.temp_dir / "1.mp4"
+        clip.write_text("data")
+        with patch.object(Path, "unlink", side_effect=PermissionError("denied")):
+            self.assertTrue(self.merger.merge([clip], self.temp_dir / "merged.mp4"))
+
+    @patch("subprocess.run")
     def test_merge_success_removes_only_the_concat_file(self, mock_run):
         mock_run.return_value = MagicMock(returncode=0)
 

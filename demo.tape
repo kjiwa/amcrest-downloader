@@ -1,3 +1,4 @@
+# Record with scripts/record_demo.sh, which starts the mock camera and sets AMCREST_PORT.
 Output "assets/demo.gif"
 Output "assets/demo_frames.png"
 

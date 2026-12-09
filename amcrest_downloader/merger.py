@@ -30,13 +30,19 @@ class VideoMerger:
         try:
             success = self._concatenate(concat_file, output_file)
         finally:
-            concat_file.unlink(missing_ok=True)
+            self._remove_concat_file(concat_file)
 
         if success:
             self._logger.info(f"Merge completed successfully: {output_file}")
         else:
             self._logger.error(f"Merge failed for {output_file}")
         return success
+
+    def _remove_concat_file(self, concat_file: Path) -> None:
+        try:
+            concat_file.unlink(missing_ok=True)
+        except OSError as e:
+            self._logger.warning(f"Could not delete concat file {concat_file}: {e}")
 
     def _concatenate(self, concat_file: Path, output_file: Path) -> bool:
         if self._execute_ffmpeg(concat_file, output_file):

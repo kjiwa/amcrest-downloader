@@ -354,6 +354,16 @@ class TestAmcrestClientParsing(unittest.TestCase):
         self.assertEqual(actions, ["close", "destroy"])
 
 
+class TestHostScheme(unittest.TestCase):
+    def test_scheme_is_matched_case_insensitively(self):
+        client = AmcrestClient("HTTP://cam.local", "u", "p")
+        self.assertEqual(client._base_url, "http://cam.local")
+
+    def test_unsupported_scheme_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "http or https"):
+            AmcrestClient("rtsp://cam.local", "u", "p")
+
+
 class TestUtcOffset(unittest.TestCase):
     def setUp(self):
         self.client = AmcrestClient("192.168.1.100", "admin", "password")
