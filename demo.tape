@@ -1,3 +1,4 @@
+# Record with scripts/record_demo.sh, which starts the mock camera and sets AMCREST_PORT.
 Output "assets/demo.gif"
 Output "assets/demo_frames.png"
 
@@ -11,11 +12,7 @@ Set TypingSpeed 25ms
 Hide
 Type "export PATH=$PWD/demo/bin:$PATH"
 Enter
-Type "export AMCREST_PASSWORD=secret"
-Enter
 Type "export PS1='$ '"
-Enter
-Type "curl -s http://127.0.0.1:8765/healthz >/dev/null 2>&1 || (python3 demo/mock_camera.py 8765 </dev/null >/dev/null 2>&1 & sleep 1)"
 Enter
 Type "clear"
 Enter
@@ -35,15 +32,6 @@ Enter
 Sleep 3s
 
 Hide
-Type "curl -s http://127.0.0.1:8765/shutdown >/dev/null 2>&1 || true"
-Enter
 Type "rm -f morning_clip.mp4"
 Enter
 Sleep 500ms
-
-
-
-
-
-
-

@@ -82,12 +82,15 @@ class RecordingDownloader:
         for future in as_completed(futures):
             recording, output_file = futures[future]
             try:
-                if future.result():
-                    downloaded_files.append(output_file)
+                future.result()
+                downloaded_files.append(output_file)
             except AmcrestAuthError:
                 raise
             except Exception as e:
-                self._logger.warning(f"Download failed for {recording.file_path}: {e}")
+                self._logger.error(
+                    f"Download failed after {self._max_retries} attempts for "
+                    f"{recording.file_path}: {e}"
+                )
 
             completed += 1
             if progress_callback:
@@ -97,33 +100,22 @@ class RecordingDownloader:
 
     def _generate_filename(self, recording: Recording, output_dir: Path, index: int) -> Path:
         timestamp = recording.start_time.strftime("%Y%m%d_%H%M%S")
-        suffix = recording.file_path.suffix.lower() if recording.file_path.suffix else ".mp4"
+        suffix = recording.file_path.suffix.lower()
         return output_dir / f"recording_{index:04d}_{timestamp}{suffix}"
 
-    def _download_with_retry(self, recording: Recording, output_path: Path) -> bool:
-        last_exception = None
-
-        for attempt in range(self._max_retries):
-            if attempt > 0:
-                sleep_duration = self._backoff_base * (2 ** (attempt - 1))
-                time.sleep(sleep_duration)
-
+    def _download_with_retry(self, recording: Recording, output_path: Path) -> None:
+        for attempt in range(1, self._max_retries):
             try:
-                return self._client.download_recording(recording, output_path)
+                self._client.download_recording(recording, output_path)
+                return
             except AmcrestAuthError:
                 raise
             except Exception as e:
-                last_exception = e
-                if attempt < self._max_retries - 1:
-                    self._logger.warning(
-                        f"Download attempt {attempt + 1}/{self._max_retries} failed for "
-                        f"{recording.file_path}: {e}. Retrying..."
-                    )
-                else:
-                    self._logger.error(
-                        f"Download failed after {self._max_retries} attempts for "
-                        f"{recording.file_path}: {last_exception}"
-                    )
-                    raise
+                self._logger.warning(
+                    f"Download attempt {attempt}/{self._max_retries} failed for "
+                    f"{recording.file_path}: {e}. Retrying..."
+                )
+            time.sleep(self._backoff_base * (2 ** (attempt - 1)))
 
-        return False
+        # The last attempt's exception reaches the caller.
+        self._client.download_recording(recording, output_path)

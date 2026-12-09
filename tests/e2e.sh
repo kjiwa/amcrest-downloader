@@ -1,59 +1,56 @@
 #!/bin/sh
 set -eu
 
-cleanup() {
-    if [ -n "${MOCK_PID:-}" ]; then
-        kill "$MOCK_PID" 2>/dev/null || true
+REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+readonly REPO_ROOT
+readonly OUTPUT_NAME="e2e.mp4"
+WORK_DIR=""
+
+# shellcheck source=demo/mock.sh
+. "$REPO_ROOT/demo/mock.sh"
+
+_require_tools() {
+  for _rt_tool in "$@"; do
+    if ! command -v "$_rt_tool" >/dev/null 2>&1; then
+      printf '%s is required but not installed\n' "$_rt_tool" >&2
+      exit 1
     fi
-    if [ -n "${WORK_DIR:-}" ]; then
-        rm -rf "$WORK_DIR"
-    fi
+  done
 }
 
-free_port() {
-    python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
+_cleanup() {
+  mock_stop
+  if [ -n "$WORK_DIR" ]; then
+    rm -rf "$WORK_DIR"
+  fi
 }
 
-wait_for_mock() {
-    _wait_for_mock_port="$1"
-    _wait_for_mock_tries=0
-    while [ "$_wait_for_mock_tries" -lt 50 ]; do
-        _wait_for_mock_tries=$((_wait_for_mock_tries + 1))
-        if curl -s "http://127.0.0.1:$_wait_for_mock_port/healthz" >/dev/null 2>&1; then
-            return 0
-        fi
-        sleep 0.1
-    done
-    echo "Error: mock camera did not start" >&2
+_download_clip() {
+  AMCREST_PASSWORD=secret amcrest-downloader \
+    --host 127.0.0.1 --port "$1" -u admin \
+    --start 2026-09-09T08:00:00 --end 2026-09-09T08:30:00 \
+    --output-dir "$2" --output-file "$OUTPUT_NAME"
+}
+
+_verify_clip() {
+  if [ ! -s "$1" ]; then
+    printf '%s was not created\n' "$1" >&2
     return 1
+  fi
+  ffprobe -v error "$1"
 }
 
 main() {
-    SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
-    readonly SCRIPT_DIR
-    readonly REPO_ROOT="$SCRIPT_DIR/.."
-    readonly OUTPUT_NAME="e2e.mp4"
-
-    WORK_DIR=$(mktemp -d)
-    MOCK_PID=""
-    trap cleanup EXIT INT TERM
-
-    _main_port=$(free_port)
-    python3 "$REPO_ROOT/demo/mock_camera.py" "$_main_port" </dev/null >/dev/null 2>&1 &
-    MOCK_PID="$!"
-    wait_for_mock "$_main_port"
-
-    AMCREST_PASSWORD=secret amcrest-downloader \
-        --host 127.0.0.1 --port "$_main_port" -u admin \
-        --start 2026-09-09T08:00:00 --end 2026-09-09T08:30:00 \
-        --output-dir "$WORK_DIR" --output-file "$OUTPUT_NAME"
-
-    if [ ! -s "$WORK_DIR/$OUTPUT_NAME" ]; then
-        echo "Error: $OUTPUT_NAME was not created" >&2
-        return 1
-    fi
-    ffprobe -v error "$WORK_DIR/$OUTPUT_NAME"
-    echo "e2e ok"
+  _require_tools amcrest-downloader python3 ffmpeg ffprobe
+  cd "$REPO_ROOT"
+  trap _cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/amcrest-e2e.XXXXXX")
+  mock_start "$WORK_DIR/mock.port"
+  _download_clip "$MOCK_PORT" "$WORK_DIR"
+  _verify_clip "$WORK_DIR/$OUTPUT_NAME"
+  printf 'e2e ok\n'
 }
 
 main "$@"

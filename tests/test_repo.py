@@ -12,11 +12,12 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 LEAK_RE = re.compile(r"/(?:Users|home)/([A-Za-z0-9_.-]+)")
 ALLOWED_USER = "user"
+INLINE_PYTHON_RE = re.compile(r"\bpython3? -c\b")
 
 
-def _tracked_files() -> list[Path]:
+def _tracked_files(*patterns: str) -> list[Path]:
     output = subprocess.run(
-        ["git", "ls-files"], cwd=ROOT, check=True, capture_output=True, text=True
+        ["git", "ls-files", *patterns], cwd=ROOT, check=True, capture_output=True, text=True
     ).stdout
     return [ROOT / line for line in output.splitlines() if line]
 
@@ -29,8 +30,7 @@ def _in_work_tree() -> bool:
 
 
 def _shell_scripts() -> list[str]:
-    paths = [*(ROOT / "scripts").glob("*.sh"), *(ROOT / "tests").glob("*.sh")]
-    return sorted(str(p.relative_to(ROOT)) for p in paths)
+    return [str(p.relative_to(ROOT)) for p in _tracked_files("*.sh")]
 
 
 def _console_scripts() -> dict[str, str]:
@@ -57,22 +57,38 @@ class NoLocalPathLeaksTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
 
+@unittest.skipUnless(_in_work_tree(), "not inside a git work tree")
 class ShellScriptTests(unittest.TestCase):
-    def test_scripts_parse(self):
+    def _assert_parses(self, shell: str):
         scripts = _shell_scripts()
         self.assertTrue(scripts)
         for script in scripts:
             result = subprocess.run(
-                ["sh", "-n", script], cwd=ROOT, capture_output=True, text=True, check=False
+                [shell, "-n", script], cwd=ROOT, capture_output=True, text=True, check=False
             )
             self.assertEqual(result.returncode, 0, f"{script}: {result.stderr}")
+
+    def test_scripts_parse(self):
+        self._assert_parses("sh")
+
+    @unittest.skipUnless(shutil.which("dash"), "dash is not installed")
+    def test_scripts_parse_under_dash(self):
+        self._assert_parses("dash")
+
+    def test_scripts_embed_no_python(self):
+        offenders = [s for s in _shell_scripts() if INLINE_PYTHON_RE.search((ROOT / s).read_text())]
+        self.assertEqual(offenders, [])
 
     @unittest.skipUnless(shutil.which("shellcheck"), "shellcheck is not installed")
     def test_scripts_pass_shellcheck(self):
         scripts = _shell_scripts()
         self.assertTrue(scripts)
         result = subprocess.run(
-            ["shellcheck", *scripts], cwd=ROOT, capture_output=True, text=True, check=False
+            ["shellcheck", "-s", "sh", "-x", *scripts],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

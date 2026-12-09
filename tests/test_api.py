@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -231,8 +231,7 @@ class TestAmcrestClientParsing(unittest.TestCase):
                 local_path.write_text("video binary data")
 
             mock_stream.side_effect = simulate_stream
-            success = self.client.download_recording(rec, dest)
-            self.assertTrue(success)
+            self.assertIsNone(self.client.download_recording(rec, dest))
             self.assertTrue(dest.exists())
             self.assertFalse((Path(td) / "out.mp4.part").exists())
 
@@ -253,8 +252,13 @@ class TestAmcrestClientParsing(unittest.TestCase):
                 raise ConnectionResetError("Connection lost")
 
             mock_stream.side_effect = simulate_fail
-            with self.assertRaises(RuntimeError):
+            with (
+                patch.object(self.client._logger, "error") as log_error,
+                self.assertRaises(RuntimeError),
+            ):
                 self.client.download_recording(rec, dest)
+
+            log_error.assert_not_called()
 
             self.assertFalse(dest.exists())
             self.assertFalse((Path(td) / "out.mp4.part").exists())
@@ -339,6 +343,44 @@ class TestAmcrestClientParsing(unittest.TestCase):
             with self.assertRaises(requests.HTTPError):
                 self.client._stream_to_file("http://fake/url", Path("/fake/path"))
         resp.__exit__.assert_called_once()
+
+    @patch.object(AmcrestClient, "_get")
+    def test_release_finder_destroys_even_when_close_fails(self, mock_get):
+        mock_get.side_effect = [requests.ConnectionError("gone"), MagicMock(text="OK\n")]
+
+        self.client._release_finder("123")
+
+        actions = [c.kwargs["params"]["action"] for c in mock_get.call_args_list]
+        self.assertEqual(actions, ["close", "destroy"])
+
+
+class TestHostScheme(unittest.TestCase):
+    def test_scheme_is_matched_case_insensitively(self):
+        client = AmcrestClient("HTTP://cam.local", "u", "p")
+        self.assertEqual(client._base_url, "http://cam.local")
+
+    def test_unsupported_scheme_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "http or https"):
+            AmcrestClient("rtsp://cam.local", "u", "p")
+
+
+class TestUtcOffset(unittest.TestCase):
+    def setUp(self):
+        self.client = AmcrestClient("192.168.1.100", "admin", "password")
+
+    def _utc_offset(self, skew):
+        camera_now = datetime.now(timezone.utc).replace(tzinfo=None) + skew
+        with patch.object(AmcrestClient, "current_time", return_value=camera_now):
+            return self.client.utc_offset()
+
+    def test_utc_offset_rounds_to_quarter_hours(self):
+        for skew, expected in (
+            (timedelta(hours=-8, seconds=40), timedelta(hours=-8)),
+            (timedelta(hours=5, minutes=44), timedelta(hours=5, minutes=45)),
+            (timedelta(seconds=-90), timedelta(0)),
+        ):
+            with self.subTest(skew=skew):
+                self.assertEqual(self._utc_offset(skew), expected)
 
 
 class TestCurrentTime(unittest.TestCase):

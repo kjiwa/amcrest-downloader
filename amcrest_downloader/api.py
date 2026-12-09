@@ -1,6 +1,6 @@
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -14,8 +14,6 @@ from amcrest_downloader.models import Recording, TimeRange
 
 class AmcrestAuthError(Exception):
     """Raised when authentication with the camera fails."""
-
-    pass
 
 
 class AmcrestClient:
@@ -61,38 +59,26 @@ class AmcrestClient:
         self.close()
 
     def _format_base_url(self, host: str, port: int | None, ssl: bool) -> str:
-        clean_host = host.strip()
-        if clean_host.startswith(("http://", "https://")):
-            parsed = urlsplit(clean_host)
-            scheme = parsed.scheme
-            hostname = parsed.hostname or ""
-            target_port = port if port is not None else parsed.port
-        else:
-            scheme = "https" if ssl else "http"
-            if clean_host.startswith("[") and "]" in clean_host:
-                bracket_end = clean_host.index("]")
-                hostname = clean_host[1:bracket_end]
-                remainder = clean_host[bracket_end + 1 :]
-                if remainder.startswith(":"):
-                    target_port = port if port is not None else int(remainder[1:])
-                else:
-                    target_port = port
-            elif clean_host.count(":") > 1:
-                hostname = clean_host
-                target_port = port
-            elif ":" in clean_host:
-                parts = clean_host.split(":", 1)
-                hostname = parts[0]
-                target_port = port if port is not None else int(parts[1])
-            else:
-                hostname = clean_host
-                target_port = port
-
-        host_str = f"[{hostname}]" if ":" in hostname and not hostname.startswith("[") else hostname
+        parsed = urlsplit(self._with_scheme(host.strip(), ssl))
+        hostname = parsed.hostname or ""
+        host_str = f"[{hostname}]" if ":" in hostname else hostname
+        target_port = port if port is not None else parsed.port
 
         if target_port:
-            return f"{scheme}://{host_str}:{target_port}"
-        return f"{scheme}://{host_str}"
+            return f"{parsed.scheme}://{host_str}:{target_port}"
+        return f"{parsed.scheme}://{host_str}"
+
+    def _with_scheme(self, host: str, ssl: bool) -> str:
+        if "://" in host:
+            scheme = host.split("://", 1)[0].lower()
+            if scheme not in ("http", "https"):
+                raise ValueError(f"Unsupported camera URL scheme '{scheme}'; use http or https")
+            return host
+        # urlsplit reads the colons of an unbracketed IPv6 address as a port separator.
+        if host.count(":") > 1 and not host.startswith("["):
+            host = f"[{host}]"
+        scheme = "https" if ssl else "http"
+        return f"{scheme}://{host}"
 
     def _build_url(self, endpoint: str, params: dict | None = None) -> str:
         if not endpoint.startswith("/"):
@@ -115,10 +101,13 @@ class AmcrestClient:
             timeout = self.DEFAULT_TIMEOUT
         url = self._build_url(endpoint, params)
         response = self._session.get(url, timeout=timeout)
+        self._raise_for_status(response)
+        return response
+
+    def _raise_for_status(self, response: requests.Response) -> None:
         if response.status_code == 401:
             raise AmcrestAuthError("Authentication failed: invalid username or password")
         response.raise_for_status()
-        return response
 
     def current_time(self) -> datetime:
         response = self._get("/cgi-bin/global.cgi", params={"action": "getCurrentTime"})
@@ -131,6 +120,13 @@ class AmcrestClient:
                 continue
         raise RuntimeError(f"Unexpected getCurrentTime response: {response.text.strip()}")
 
+    def utc_offset(self) -> timedelta:
+        """Offset of the camera clock from UTC, to the nearest 15 minutes."""
+        camera_now = self.current_time()
+        utc_now = datetime.now(timezone.utc).replace(tzinfo=None)
+        quarter_hours = round((camera_now - utc_now).total_seconds() / 900)
+        return timedelta(minutes=15 * quarter_hours)
+
     def find_recordings(self, time_range: TimeRange, channel: int = 0) -> list[Recording]:
         start_str, end_str = time_range.to_amcrest_format()
         finder_id = self._create_finder()
@@ -140,8 +136,7 @@ class AmcrestClient:
             recordings = self._retrieve_all_results(finder_id)
             return sorted(recordings)
         finally:
-            self._close_finder(finder_id)
-            self._destroy_finder(finder_id)
+            self._release_finder(finder_id)
 
     def _create_finder(self) -> str:
         self._logger.debug("Creating media file finder")
@@ -274,35 +269,21 @@ class AmcrestClient:
                 file_size=file_size,
                 channel=channel,
             )
-        except Exception as e:
+        except ValueError as e:
             self._logger.warning(f"Failed to parse recording item {file_data}: {e}")
             return None
 
-    def _close_finder(self, finder_id: str) -> None:
-        self._logger.debug(f"Closing finder with ID: {finder_id}")
-        params = {
-            "action": "close",
-            "object": finder_id,
-        }
-        try:
-            self._get("/cgi-bin/mediaFileFind.cgi", params=params)
-            self._logger.debug(f"Successfully closed finder {finder_id}")
-        except Exception as e:
-            self._logger.warning(f"Failed to close finder {finder_id}: {e}")
+    def _release_finder(self, finder_id: str) -> None:
+        for action in ("close", "destroy"):
+            self._logger.debug(f"Releasing finder {finder_id}: {action}")
+            try:
+                self._get(
+                    "/cgi-bin/mediaFileFind.cgi", params={"action": action, "object": finder_id}
+                )
+            except Exception as e:
+                self._logger.warning(f"Failed to {action} finder {finder_id}: {e}")
 
-    def _destroy_finder(self, finder_id: str) -> None:
-        self._logger.debug(f"Destroying finder with ID: {finder_id}")
-        params = {
-            "action": "destroy",
-            "object": finder_id,
-        }
-        try:
-            self._get("/cgi-bin/mediaFileFind.cgi", params=params)
-            self._logger.debug(f"Successfully destroyed finder {finder_id}")
-        except Exception as e:
-            self._logger.warning(f"Failed to destroy finder {finder_id}: {e}")
-
-    def download_recording(self, recording: Recording, output_path: Path) -> bool:
+    def download_recording(self, recording: Recording, output_path: Path) -> None:
         self._logger.debug(f"Starting download: {recording.file_path} -> {output_path}")
         output_path.parent.mkdir(parents=True, exist_ok=True)
         part_path = output_path.with_name(f"{output_path.name}.part")
@@ -313,21 +294,17 @@ class AmcrestClient:
         try:
             self._stream_to_file(url, part_path)
             part_path.replace(output_path)
-            self._logger.info(f"Successfully downloaded: {output_path.name}")
-            return True
+        except AmcrestAuthError:
+            raise
         except Exception as e:
-            if part_path.exists():
-                part_path.unlink()
-            if isinstance(e, AmcrestAuthError):
-                raise
-            self._logger.error(f"Download failed for {recording.file_path}: {e}")
             raise RuntimeError(f"Failed to download recording: {e}") from e
+        finally:
+            part_path.unlink(missing_ok=True)
+        self._logger.info(f"Successfully downloaded: {output_path.name}")
 
     def _stream_to_file(self, url: str, local_path: Path) -> None:
         with self._session.get(url, stream=True, timeout=self.DOWNLOAD_TIMEOUT) as response:
-            if response.status_code == 401:
-                raise AmcrestAuthError("Authentication failed: invalid username or password")
-            response.raise_for_status()
+            self._raise_for_status(response)
 
             with open(local_path, "wb") as f:
                 for chunk in response.iter_content(chunk_size=self.CHUNK_SIZE):

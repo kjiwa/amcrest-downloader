@@ -37,7 +37,14 @@ class TestVideoMerger(unittest.TestCase):
         self.assertIn("clip'\\''1.mp4", content)
 
     @patch("subprocess.run")
-    def test_merge_success_cleans_up_input_files(self, mock_run):
+    def test_merge_succeeds_when_the_concat_file_cannot_be_removed(self, mock_run):
+        clip = self.temp_dir / "1.mp4"
+        clip.write_text("data")
+        with patch.object(Path, "unlink", side_effect=PermissionError("denied")):
+            self.assertTrue(self.merger.merge([clip], self.temp_dir / "merged.mp4"))
+
+    @patch("subprocess.run")
+    def test_merge_success_removes_only_the_concat_file(self, mock_run):
         mock_run.return_value = MagicMock(returncode=0)
 
         file1 = self.temp_dir / "1.mp4"
@@ -46,10 +53,10 @@ class TestVideoMerger(unittest.TestCase):
         file2.write_text("data2")
         output_file = self.temp_dir / "merged.mp4"
 
-        success = self.merger.merge([file1, file2], output_file, cleanup=True)
+        success = self.merger.merge([file1, file2], output_file)
         self.assertTrue(success)
-        self.assertFalse(file1.exists())
-        self.assertFalse(file2.exists())
+        self.assertTrue(file1.exists())
+        self.assertTrue(file2.exists())
         concat_files = list(self.temp_dir.glob("concat_*.txt"))
         self.assertEqual(concat_files, [])
 
@@ -61,7 +68,7 @@ class TestVideoMerger(unittest.TestCase):
         file1.write_text("data1")
         output_file = self.temp_dir / "merged.mp4"
 
-        success = self.merger.merge([file1], output_file, cleanup=True)
+        success = self.merger.merge([file1], output_file)
         self.assertFalse(success)
         self.assertTrue(file1.exists())  # input file kept on failure
         concat_files = list(self.temp_dir.glob("concat_*.txt"))
@@ -80,7 +87,7 @@ class TestVideoMerger(unittest.TestCase):
             MagicMock(returncode=0),
         ]
 
-        success = self.merger.merge([file1], output_file, cleanup=False)
+        success = self.merger.merge([file1], output_file)
         self.assertTrue(success)
         self.assertEqual(mock_run.call_count, 2)
         second_cmd = mock_run.call_args_list[1][0][0]
@@ -93,8 +100,14 @@ class TestVideoMerger(unittest.TestCase):
         file1 = self.temp_dir / "1.mp4"
         file1.write_text("data1")
         output_file = self.temp_dir / "merged.mp4"
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, VideoMerger.FFMPEG_MISSING):
             self.merger.merge([file1], output_file)
+        self.assertEqual(list(self.temp_dir.glob("concat_*.txt")), [])
+
+    @patch("shutil.which", return_value=None)
+    def test_require_ffmpeg_raises_when_not_on_path(self, mock_which):
+        with self.assertRaisesRegex(RuntimeError, VideoMerger.FFMPEG_MISSING):
+            VideoMerger.require_ffmpeg()
 
 
 if __name__ == "__main__":

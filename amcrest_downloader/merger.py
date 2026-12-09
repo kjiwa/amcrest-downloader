@@ -1,4 +1,5 @@
 import logging
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -6,6 +7,7 @@ from pathlib import Path
 
 class VideoMerger:
     SUPPORTED_FORMATS = {"mp4", "mkv", "avi", "mov", "ts"}
+    FFMPEG_MISSING = "ffmpeg not found. Please install ffmpeg."
 
     def __init__(self, output_format: str = "mp4"):
         if output_format.lower() not in self.SUPPORTED_FORMATS:
@@ -13,40 +15,44 @@ class VideoMerger:
         self._output_format = output_format.lower()
         self._logger = logging.getLogger(__name__)
 
-    def merge(self, input_files: list[Path], output_file: Path, cleanup: bool = True) -> bool:
+    @classmethod
+    def require_ffmpeg(cls) -> None:
+        if shutil.which("ffmpeg") is None:
+            raise RuntimeError(cls.FFMPEG_MISSING)
+
+    def merge(self, input_files: list[Path], output_file: Path) -> bool:
         if not input_files:
             raise ValueError("No input files to merge")
 
         self._logger.info(f"Starting merge of {len(input_files)} files to {output_file}")
         self._prepare_output_file(output_file)
         concat_file = self._create_concat_file(input_files)
-
         try:
-            success = self._execute_ffmpeg(concat_file, output_file)
-            if not success and self._output_format == "mp4":
-                self._logger.warning(
-                    "Direct stream copy failed for MP4; retrying with audio transcode to AAC"
-                )
-                success = self._execute_ffmpeg(concat_file, output_file, audio_codec="aac")
-
-            if success:
-                self._logger.info(f"Merge completed successfully: {output_file}")
-                if cleanup:
-                    self._cleanup_files(input_files)
-            else:
-                self._logger.error(f"Merge failed for {output_file}")
-
-            return success
-
-        except Exception as e:
-            self._logger.error(f"Merge error: {e}")
-            raise
+            success = self._concatenate(concat_file, output_file)
         finally:
-            if concat_file.exists():
-                try:
-                    concat_file.unlink()
-                except Exception as e:
-                    self._logger.warning(f"Could not delete concat file {concat_file}: {e}")
+            self._remove_concat_file(concat_file)
+
+        if success:
+            self._logger.info(f"Merge completed successfully: {output_file}")
+        else:
+            self._logger.error(f"Merge failed for {output_file}")
+        return success
+
+    def _remove_concat_file(self, concat_file: Path) -> None:
+        try:
+            concat_file.unlink(missing_ok=True)
+        except OSError as e:
+            self._logger.warning(f"Could not delete concat file {concat_file}: {e}")
+
+    def _concatenate(self, concat_file: Path, output_file: Path) -> bool:
+        if self._execute_ffmpeg(concat_file, output_file):
+            return True
+        if self._output_format != "mp4":
+            return False
+        self._logger.warning(
+            "Direct stream copy failed for MP4; retrying with audio transcode to AAC"
+        )
+        return self._execute_ffmpeg(concat_file, output_file, audio_codec="aac")
 
     def _prepare_output_file(self, output_file: Path) -> None:
         output_file.parent.mkdir(parents=True, exist_ok=True)
@@ -106,13 +112,4 @@ class VideoMerger:
             return False
         except FileNotFoundError:
             self._logger.error("ffmpeg not found in PATH")
-            raise RuntimeError("ffmpeg not found. Please install ffmpeg.") from None
-
-    def _cleanup_files(self, input_files: list[Path]) -> None:
-        self._logger.debug(f"Cleaning up {len(input_files)} input files")
-        for file_path in input_files:
-            try:
-                if file_path.exists():
-                    file_path.unlink()
-            except Exception as e:
-                self._logger.warning(f"Could not delete {file_path}: {e}")
+            raise RuntimeError(self.FFMPEG_MISSING) from None
