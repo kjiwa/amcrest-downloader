@@ -1,3 +1,4 @@
+import logging
 import shutil
 import tempfile
 import time
@@ -38,7 +39,6 @@ class TestRecordingDownloader(unittest.TestCase):
 
         def mock_download(recording, output_path):
             output_path.write_text("fake video content")
-            return True
 
         self.mock_client.download_recording.side_effect = mock_download
 
@@ -70,7 +70,6 @@ class TestRecordingDownloader(unittest.TestCase):
         def mock_download(recording, output_path):
             created_files.append((recording, output_path))
             output_path.write_text("data")
-            return True
 
         self.mock_client.download_recording.side_effect = mock_download
         downloaded = self.downloader.download_all([rec_late, rec_early], self.temp_dir)
@@ -97,13 +96,12 @@ class TestRecordingDownloader(unittest.TestCase):
             if attempts < 3:
                 raise RuntimeError("Network glitch")
             output_path.write_text("success")
-            return True
 
         self.mock_client.download_recording.side_effect = mock_download
         dest = self.temp_dir / "out.mp4"
-        success = self.downloader._download_with_retry(rec, dest)
+        self.downloader._download_with_retry(rec, dest)
 
-        self.assertTrue(success)
+        self.assertEqual(dest.read_text(), "success")
         self.assertEqual(attempts, 3)
         self.assertEqual(mock_sleep.call_count, 2)
 
@@ -137,9 +135,8 @@ class TestRecordingDownloader(unittest.TestCase):
         def download(recording, output_path):
             calls.append(recording)
             if len(calls) == 1:
-                return first()
+                first()
             time.sleep(0.2)
-            return True
 
         self.mock_client.download_recording.side_effect = download
         return calls
@@ -155,7 +152,7 @@ class TestRecordingDownloader(unittest.TestCase):
         self.assertLessEqual(len(calls), 2)
 
     def test_download_all_cancels_pending_on_keyboard_interrupt(self):
-        calls = self._slow_after_first(lambda: True)
+        calls = self._slow_after_first(lambda: None)
         downloader = RecordingDownloader(self.mock_client, max_concurrent=1)
 
         def interrupt(completed, total):
@@ -164,6 +161,19 @@ class TestRecordingDownloader(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             downloader.download_all(self._recordings(6), self.temp_dir, interrupt)
         self.assertLessEqual(len(calls), 2)
+
+    @patch("time.sleep")
+    def test_download_all_logs_final_failure_once(self, mock_sleep):
+        logging.disable(logging.NOTSET)
+        self.addCleanup(logging.disable, logging.CRITICAL)
+        self.mock_client.download_recording.side_effect = RuntimeError("Network glitch")
+
+        with self.assertLogs("amcrest_downloader", level="WARNING") as logs:
+            self.assertEqual(self.downloader.download_all(self._recordings(1), self.temp_dir), [])
+
+        errors = [r for r in logs.records if r.levelno >= logging.ERROR]
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(len(logs.records), 3)
 
     def test_download_all_tolerates_non_auth_failures(self):
         def fail():

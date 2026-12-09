@@ -4,12 +4,14 @@ import os
 import shutil
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from amcrest_downloader import cli as cli_module
 from amcrest_downloader.api import AmcrestAuthError
 from amcrest_downloader.cli import CLI, configure_logging, main
+from amcrest_downloader.merger import VideoMerger
 from amcrest_downloader.models import Recording
 
 
@@ -42,22 +44,41 @@ class TestCLI(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.cli._parse_time_range("not-a-date", "2026-01-16T10:00:00")
 
-    def test_determine_output_file_default(self):
-        tr = self.cli._parse_time_range("2026-01-16T08:00:00", "2026-01-16T10:00:00")
-        out = self.cli._determine_output_file(None, self.temp_dir, "mp4", tr)
-        self.assertEqual(out, self.temp_dir / "merged_20260116_080000.mp4")
+    def _output_target(self, *extra):
+        args = self.cli._parser.parse_args(
+            self._base_args("--output-dir", str(self.temp_dir), *extra)
+        )
+        time_range = self.cli._parse_time_range(args.start, args.end)
+        return self.cli._output_target(args, time_range)
 
-    def test_determine_output_file_specified(self):
-        tr = self.cli._parse_time_range("2026-01-16T08:00:00", "2026-01-16T10:00:00")
-        custom_path = self.temp_dir / "custom.mp4"
-        out = self.cli._determine_output_file(custom_path, self.temp_dir, "mp4", tr)
-        self.assertEqual(out, custom_path)
+    def test_output_target_default(self):
+        self.assertEqual(
+            self._output_target(), (self.temp_dir / "merged_20260116_080000.mp4", "mp4")
+        )
 
-    def test_determine_output_file_relative_uses_output_dir(self):
-        tr = self.cli._parse_time_range("2026-01-16T08:00:00", "2026-01-16T10:00:00")
-        relative_path = Path("custom.mp4")
-        out = self.cli._determine_output_file(relative_path, self.temp_dir, "mp4", tr)
-        self.assertEqual(out, self.temp_dir / "custom.mp4")
+    def test_output_target_default_uses_output_format(self):
+        self.assertEqual(
+            self._output_target("--output-format", "ts"),
+            (self.temp_dir / "merged_20260116_080000.ts", "ts"),
+        )
+
+    def test_output_target_absolute_file(self):
+        custom_path = self.temp_dir / "elsewhere" / "custom.mp4"
+        self.assertEqual(
+            self._output_target("--output-file", str(custom_path)), (custom_path, "mp4")
+        )
+
+    def test_output_target_relative_file_uses_output_dir(self):
+        self.assertEqual(
+            self._output_target("--output-file", "custom.mp4"),
+            (self.temp_dir / "custom.mp4", "mp4"),
+        )
+
+    def test_output_target_extension_overrides_output_format(self):
+        self.assertEqual(
+            self._output_target("--output-file", "custom.MKV", "--output-format", "ts"),
+            (self.temp_dir / "custom.MKV", "mkv"),
+        )
 
     def _base_args(self, *extra):
         return [
@@ -148,11 +169,15 @@ class TestCLI(unittest.TestCase):
         mock_client.download_recording.assert_not_called()
 
     def test_format_size(self):
-        self.assertEqual(self.cli._format_size(0), "0 B")
-        self.assertEqual(self.cli._format_size(500), "500.0 B")
-        self.assertEqual(self.cli._format_size(1024), "1.0 KB")
-        self.assertEqual(self.cli._format_size(1048576), "1.0 MB")
-        self.assertEqual(self.cli._format_size(1073741824), "1.0 GB")
+        self.assertEqual(cli_module._format_size(0), "0 B")
+        self.assertEqual(cli_module._format_size(500), "500.0 B")
+        self.assertEqual(cli_module._format_size(1024), "1.0 KB")
+        self.assertEqual(cli_module._format_size(1048576), "1.0 MB")
+        self.assertEqual(cli_module._format_size(1073741824), "1.0 GB")
+
+    def test_output_format_choices_match_merger(self):
+        action = next(a for a in self.cli._parser._actions if a.dest == "output_format")
+        self.assertEqual(action.choices, sorted(VideoMerger.SUPPORTED_FORMATS))
 
     def test_missing_required_args_returns_code_2(self):
         exit_code = self.cli.run([])
@@ -517,9 +542,7 @@ class TestCLI(unittest.TestCase):
         mock_client = MagicMock()
         mock_client.__enter__.return_value = mock_client
         mock_client.find_recordings.return_value = []
-        mock_client.current_time.side_effect = lambda: (
-            datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=8)
-        )
+        mock_client.utc_offset.return_value = timedelta(hours=-8)
         mock_client_cls.return_value = mock_client
 
         queries = []
@@ -545,7 +568,7 @@ class TestCLI(unittest.TestCase):
         mock_client_cls.return_value = mock_client
 
         self.assertEqual(self.cli.run(self._base_args()), 0)
-        mock_client.current_time.assert_not_called()
+        mock_client.utc_offset.assert_not_called()
 
     @patch("amcrest_downloader.cli.AmcrestClient")
     def test_missing_ffmpeg_fails_before_searching(self, mock_client_cls):
@@ -642,6 +665,60 @@ class TestCLI(unittest.TestCase):
 
     def test_partial_download_exits_1_but_merges(self):
         self.assertEqual(self._run_with_merge(True, downloaded=1, found=2), 1)
+
+    def _merge_target(self, *extra):
+        with (
+            patch("amcrest_downloader.cli.AmcrestClient") as mock_client_cls,
+            patch("amcrest_downloader.cli.RecordingDownloader") as mock_downloader_cls,
+            patch.object(VideoMerger, "merge", autospec=True, return_value=True) as merge,
+        ):
+            mock_client = MagicMock()
+            mock_client.__enter__.return_value = mock_client
+            mock_client.find_recordings.return_value = [self._rec()]
+            mock_client_cls.return_value = mock_client
+            mock_downloader_cls.return_value.download_all.return_value = [
+                self.temp_dir / "rec1.mp4"
+            ]
+            self.assertEqual(
+                self.cli.run(self._base_args("--output-dir", str(self.temp_dir), *extra)), 0
+            )
+        merger, _, output_file = merge.call_args.args[:3]
+        return output_file, merger._output_format
+
+    def test_output_file_without_extension_gets_output_format(self):
+        for extra, expected in (([], "mp4"), (["--output-format", "mkv"], "mkv")):
+            with self.subTest(expected=expected):
+                self.assertEqual(
+                    self._merge_target("--output-file", "clip", *extra),
+                    (self.temp_dir / f"clip.{expected}", expected),
+                )
+
+    @patch("amcrest_downloader.cli.RecordingDownloader")
+    @patch("amcrest_downloader.cli.AmcrestClient")
+    def test_unsupported_output_extension_fails_before_connecting(
+        self, mock_client_cls, mock_downloader_cls
+    ):
+        self._enable_logging()
+        self.assertEqual(self.cli.run(self._base_args("--output-file", "clip.video")), 1)
+        self.assertEqual(
+            self.mock_stderr.getvalue().splitlines(),
+            [
+                "Error: Unsupported output file extension '.video'; "
+                "use one of: .avi, .mkv, .mov, .mp4, .ts"
+            ],
+        )
+        mock_client_cls.assert_not_called()
+        mock_downloader_cls.assert_not_called()
+
+    @patch("amcrest_downloader.cli.AmcrestClient")
+    def test_list_only_ignores_output_file_extension(self, mock_client_cls):
+        mock_client = MagicMock()
+        mock_client.__enter__.return_value = mock_client
+        mock_client.find_recordings.return_value = [self._rec()]
+        mock_client_cls.return_value = mock_client
+
+        args = self._base_args("--list-only", "--output-file", "clip.video")
+        self.assertEqual(self.cli.run(args), 0)
 
     def test_work_dir_removed_on_keyboard_interrupt(self):
         def download_all(recordings, work_dir, progress_callback=None):

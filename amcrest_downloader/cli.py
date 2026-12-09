@@ -4,7 +4,6 @@ import logging
 import os
 import shutil
 import sys
-from datetime import datetime, timedelta, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
@@ -52,6 +51,31 @@ def _int_in_range(low: int, high: int | None = None):
         return number
 
     return parse
+
+
+def _format_size(size_bytes: int) -> str:
+    if size_bytes <= 0:
+        return "0 B"
+    units = ["B", "KB", "MB", "GB", "TB"]
+    size = float(size_bytes)
+    unit_idx = 0
+    while size >= 1024.0 and unit_idx < len(units) - 1:
+        size /= 1024.0
+        unit_idx += 1
+    return f"{size:.1f} {units[unit_idx]}"
+
+
+def _with_video_extension(output_file: Path, default_format: str) -> tuple[Path, str]:
+    if not output_file.suffix:
+        return output_file.with_name(f"{output_file.name}.{default_format}"), default_format
+
+    suffix_format = output_file.suffix.lstrip(".").lower()
+    if suffix_format not in VideoMerger.SUPPORTED_FORMATS:
+        supported = ", ".join(f".{name}" for name in sorted(VideoMerger.SUPPORTED_FORMATS))
+        raise ValueError(
+            f"Unsupported output file extension '{output_file.suffix}'; use one of: {supported}"
+        )
+    return output_file, suffix_format
 
 
 class CLI:
@@ -132,7 +156,7 @@ class CLI:
         parser.add_argument(
             "--output-format",
             default="mp4",
-            choices=["mp4", "mkv", "avi", "mov", "ts"],
+            choices=sorted(VideoMerger.SUPPORTED_FORMATS),
             help="Output video format (default: mp4)",
         )
         parser.add_argument(
@@ -198,12 +222,12 @@ class CLI:
 
     def _execute(self, args: argparse.Namespace) -> int:
         self._logger.info("Starting Amcrest recording downloader")
-        if not args.list_only and shutil.which("ffmpeg") is None:
-            print("Error: ffmpeg not found. Please install ffmpeg.", file=sys.stderr)
-            return 1
+        if not args.list_only:
+            VideoMerger.require_ffmpeg()
 
         password = self._resolve_password(args.password)
         time_range = self._parse_time_range(args.start, args.end)
+        target = None if args.list_only else self._output_target(args, time_range)
 
         with self._create_client(args, password) as client:
             search_range = self._to_camera_range(client, time_range)
@@ -211,19 +235,29 @@ class CLI:
             if not recordings:
                 return 0
 
-            if args.list_only:
+            if target is None:
                 self._render_table(recordings)
                 return 0
 
-            return self._download_and_merge(client, recordings, args, time_range)
+            return self._download_and_merge(client, recordings, args, target)
+
+    def _output_target(self, args: argparse.Namespace, time_range: TimeRange) -> tuple[Path, str]:
+        if args.output_file is None:
+            timestamp = time_range.start.strftime("%Y%m%d_%H%M%S")
+            filename = f"merged_{timestamp}.{args.output_format}"
+            return args.output_dir / filename, args.output_format
+
+        output_file, output_format = _with_video_extension(args.output_file, args.output_format)
+        return args.output_dir / output_file, output_format
 
     def _download_and_merge(
         self,
         client: AmcrestClient,
         recordings: list[Recording],
         args: argparse.Namespace,
-        time_range: TimeRange,
+        target: tuple[Path, str],
     ) -> int:
+        output_file, output_format = target
         removable = True
         try:
             downloaded_files = self._download_recordings(
@@ -241,19 +275,8 @@ class CLI:
                     file=sys.stderr,
                 )
 
-            output_format = args.output_format
-            if args.output_file and args.output_file.suffix:
-                suffix_fmt = args.output_file.suffix.lstrip(".").lower()
-                if suffix_fmt in VideoMerger.SUPPORTED_FORMATS:
-                    output_format = suffix_fmt
-
-            output_file = self._determine_output_file(
-                args.output_file, args.output_dir, output_format, time_range
-            )
             removable = False
-            if not self._merge_recordings(
-                downloaded_files, output_file, output_format, args.keep_files
-            ):
+            if not self._merge_recordings(downloaded_files, output_file, output_format):
                 return 1
             removable = True
             print(f"Successfully generated: {output_file}")
@@ -281,16 +304,13 @@ class CLI:
     def _parse_time_range(self, start_str: str, end_str: str) -> TimeRange:
         try:
             return TimeRange.from_iso8601(start_str, end_str)
-        except Exception as e:
+        except ValueError as e:
             raise ValueError(f"Invalid date/time range: {e}") from e
 
     def _to_camera_range(self, client: AmcrestClient, time_range: TimeRange) -> TimeRange:
         if time_range.start.tzinfo is None:
             return time_range
-        camera_now = client.current_time()
-        utc_now = datetime.now(timezone.utc).replace(tzinfo=None)
-        quarter_hours = round((camera_now - utc_now).total_seconds() / 900)
-        offset = timedelta(minutes=15 * quarter_hours)
+        offset = client.utc_offset()
         self._logger.info(f"Camera UTC offset: {offset}")
         return time_range.to_camera_local(offset)
 
@@ -322,17 +342,6 @@ class CLI:
 
         return recordings
 
-    def _format_size(self, size_bytes: int) -> str:
-        if size_bytes <= 0:
-            return "0 B"
-        units = ["B", "KB", "MB", "GB", "TB"]
-        size = float(size_bytes)
-        unit_idx = 0
-        while size >= 1024.0 and unit_idx < len(units) - 1:
-            size /= 1024.0
-            unit_idx += 1
-        return f"{size:.1f} {units[unit_idx]}"
-
     def _render_table(self, recordings: list[Recording]) -> None:
         total_size = sum(r.file_size for r in recordings)
         total_duration = sum(r.duration_seconds for r in recordings)
@@ -348,7 +357,7 @@ class CLI:
 
         for idx, rec in enumerate(recordings, 1):
             dur = f"{int(rec.duration_seconds)}s"
-            size = self._format_size(rec.file_size)
+            size = _format_size(rec.file_size)
             print(
                 f"{idx:<4} {rec.start_time!s:<20} {rec.end_time!s:<20} "
                 f"{dur:<10} {size:<10} {rec.file_path}"
@@ -357,7 +366,7 @@ class CLI:
         print(divider)
         print(
             f"Total: {len(recordings)} files | Duration: {int(total_duration)}s | "
-            f"Size: {self._format_size(total_size)}\n"
+            f"Size: {_format_size(total_size)}\n"
         )
 
     def _download_recordings(
@@ -385,13 +394,12 @@ class CLI:
         downloaded_files: list[Path],
         output_file: Path,
         output_format: str,
-        keep_files: bool,
     ) -> bool:
         self._logger.info(f"Starting merge: {len(downloaded_files)} files -> {output_file}")
         print(f"Merging {len(downloaded_files)} segment(s) into {output_file.name}...")
 
         merger = VideoMerger(output_format)
-        return merger.merge(downloaded_files, output_file, cleanup=not keep_files)
+        return merger.merge(downloaded_files, output_file)
 
     @staticmethod
     def _work_dir(output_dir: Path) -> Path:
@@ -406,22 +414,6 @@ class CLI:
     def _print_progress(self, completed: int, total: int) -> None:
         percent = (completed / total) * 100 if total > 0 else 0
         print(f"Progress: [{completed}/{total}] ({percent:.1f}%)", end="\r", flush=True)
-
-    def _determine_output_file(
-        self,
-        specified_output: Path | None,
-        output_dir: Path,
-        output_format: str,
-        time_range: TimeRange,
-    ) -> Path:
-        if specified_output:
-            if specified_output.is_absolute():
-                return specified_output
-            return output_dir / specified_output
-
-        timestamp = time_range.start.strftime("%Y%m%d_%H%M%S")
-        filename = f"merged_{timestamp}.{output_format}"
-        return output_dir / filename
 
 
 def main(argv: list[str] | None = None) -> int:

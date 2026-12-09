@@ -6,7 +6,6 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "Kamil Jiwa", email = "kamil.jiwa@gmail.com" }]
 keywords = ["amcrest", "dahua", "camera", "cli", "ffmpeg", "video", "download"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -47,4 +46,7 @@ line-length = 100
 target-version = "py310"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+select = ["E", "F", "I", "UP", "B", "C901"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
