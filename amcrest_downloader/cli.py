@@ -92,7 +92,7 @@ class CLI:
 
         parser = argparse.ArgumentParser(
             prog="amcrest-downloader",
-            description="Download and merge Amcrest/Dahua camera recordings",
+            description="Download and merge video recordings from Amcrest and Dahua IP cameras.",
         )
         parser.add_argument(
             "--version",

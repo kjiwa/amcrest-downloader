@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1
+
+Fixed: an `--output-file` without an extension now gets the `--output-format` extension,
+and one with an unsupported extension is rejected before anything is downloaded. Both
+used to download every segment and then fail at the merge.
+
+Fixed: a failing download is no longer logged several times over. Each retry logs one
+warning, and the final failure one error.
+
 ## 0.3.0
 
 amcrest-downloader is now published on PyPI. Install it with `pipx install

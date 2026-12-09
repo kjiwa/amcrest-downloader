@@ -1,7 +1,7 @@
 [project]
 name = "amcrest-downloader"
 version = "0.3.0"
-description = "Download and merge video recordings from Amcrest IP cameras"
+description = "Download and merge video recordings from Amcrest and Dahua IP cameras."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"

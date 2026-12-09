@@ -1,19 +1,15 @@
 # Amcrest Camera Recording Downloader
 
-A Python utility to download and merge video recordings from Amcrest IP cameras using the HTTP API.
+Download and merge video recordings from Amcrest and Dahua IP cameras.
 
 ![Demo](assets/demo.gif)
 
 ## Features
 
-- Search for recordings by date/time range
-- Concurrent downloads (default: 4 simultaneous)
-- Automatic video merging using ffmpeg with stream copy and AAC fallback for PCM audio
-- Support for multiple output formats (mp4, mkv, avi, mov, ts)
-- Timezone-aware datetime input
-- Automatic retry on failed downloads
-- Environment variable configuration support
-- Dry-run / listing mode (`--list-only`)
+- Search for recordings by date and time range, with or without a UTC offset
+- Concurrent downloads with automatic retry
+- Merging with ffmpeg, without re-encoding video
+- List mode (`--list-only`) to preview matches without downloading
 
 ## Installation
 
@@ -23,7 +19,7 @@ pipx install amcrest-downloader
 uv tool install amcrest-downloader
 ```
 
-Requires FFmpeg installed and available in `PATH`.
+Requires FFmpeg in `PATH`, except with `--list-only`.
 
 ## Usage
 
@@ -37,44 +33,48 @@ Alternatively, invoke as a module:
 python -m amcrest_downloader --host CAMERA_HOST --username USERNAME --start START_TIME --end END_TIME
 ```
 
-### Environment Variables
+### Options
 
-The CLI reads configuration from environment variables if flags are omitted:
+A flag overrides its environment variable.
 
-- `AMCREST_HOST`: Camera IP address or hostname
-- `AMCREST_PORT`: Camera HTTP/HTTPS port
-- `AMCREST_USERNAME`: Camera username
-- `AMCREST_PASSWORD`: Camera password
-- `AMCREST_CHANNEL`: Camera channel index (default: 0)
+| Flag | Environment variable | Default | Meaning |
+| --- | --- | --- | --- |
+| `--host` | `AMCREST_HOST` | required | Camera IP address or hostname, e.g. `192.168.1.100` or `[::1]` |
+| `--port` | `AMCREST_PORT` | 80, or 443 with `--ssl` | Camera port |
+| `-u`, `--username`, `--user` | `AMCREST_USERNAME` | required | Camera username |
+| `-p`, `--password` | `AMCREST_PASSWORD` | prompt | Camera password |
+| `--ssl` | | off | Connect using HTTPS |
+| `--no-verify-ssl` | | off | Skip TLS certificate verification |
+| `--start` | | required | Start time, ISO 8601, e.g. `2026-01-16T08:00:00` |
+| `--end` | | required | End time, ISO 8601 |
+| `--channel` | `AMCREST_CHANNEL` | `0` | 0-based channel: the only sensor of a standalone camera, or the first channel of an NVR |
+| `--output-format` | | `mp4` | `avi`, `mkv`, `mov`, `mp4`, or `ts` |
+| `--output-dir` | | current directory | Output directory |
+| `--output-file` | | `merged_YYYYMMDD_HHMMSS.<format>` | [Output file name](#output-file) |
+| `--keep-files` | | off | Keep the downloaded segments |
+| `--max-concurrent` | | `4` | Maximum concurrent downloads |
+| `--list-only` | | off | List matching recordings without downloading |
+| `--log-level` | | `warning` | `debug`, `info`, `warning`, `error`, or `critical` |
+| `--log-file` | | stderr | Write logs to a file |
+| `--version` | | | Print the version and exit |
+| `-h`, `--help` | | | Print help and exit |
 
-### Required Arguments
+### Output file
 
-- `--host`: Camera IP address or hostname (e.g., `192.168.1.100` or `[::1]`, or env `AMCREST_HOST`)
-- `-u, --username, --user`: Camera username (or env `AMCREST_USERNAME`)
-- `--start`: Start time in ISO 8601 format (e.g., `2026-01-16T20:00:00` or `2026-01-16T20:00:00-08:00`)
-- `--end`: End time in ISO 8601 format (e.g., `2026-01-16T22:00:00` or `2026-01-16T22:00:00-08:00`)
+A relative `--output-file` is resolved against `--output-dir`. Its extension selects the format:
 
-### Optional Arguments
+- No extension: `--output-format` is appended, so `clip` becomes `clip.mp4`.
+- `.avi`, `.mkv`, `.mov`, `.mp4`, or `.ts`: the extension overrides `--output-format`.
+- Any other extension is an error.
 
-- `-p, --password`: Camera password (or env `AMCREST_PASSWORD`; prompts securely if omitted)
-- `--port`: Camera port (default: 80, or 443 if `--ssl`)
-- `--ssl`: Connect using HTTPS protocol
-- `--no-verify-ssl`: Disable SSL/TLS certificate verification
-- `--channel`: Camera channel index, 0-based (default: `0`, or env `AMCREST_CHANNEL`)
-- `--output-format`: Output video format (`mp4`, `mkv`, `avi`, `mov`, `ts`, default: `mp4`)
-- `--output-dir`: Output directory (default: current working directory)
-- `--output-file`: Custom output filename (resolved relative to `--output-dir` if relative)
-- `--keep-files`: Keep individual downloaded segment files after merge
-- `--max-concurrent`: Maximum concurrent downloads (default: `4`)
-- `--list-only`: List matching recordings in a table without downloading or merging
-- `--log-level`: Logging level (`debug`, `info`, `warning`, `error`, `critical`, default: `warning`)
-- `--log-file`: Optional file path to write log output
-- `--version`: Print the version and exit
+`--list-only` ignores `--output-file`.
 
 ### Timezones
 
-- Naive `--start`/`--end` values are used as the camera's local time.
-- Aware values are converted to camera local time using the camera's current UTC offset, read from its clock and rounded to 15 minutes. If DST changed between the recording and now, the window shifts by an hour.
+Give `--start` and `--end` both with a UTC offset or both without.
+
+- Values without an offset are used as the camera's local time.
+- Values with an offset (or `Z`) are converted to camera local time using the camera's current UTC offset, read from its clock and rounded to 15 minutes. If DST changed between the recording and now, the window shifts by an hour.
 
 ### Examples
 
@@ -90,7 +90,7 @@ amcrest-downloader \
 With timezone and HTTPS:
 ```bash
 amcrest-downloader \
-  --host kitchen.cameras.home.com \
+  --host camera.home.arpa \
   --username admin \
   --ssl \
   --start "2026-01-16T08:00:00-08:00" \
@@ -120,19 +120,25 @@ amcrest-downloader \
   --list-only
 ```
 
+## Exit status
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Done, or no recordings found |
+| 1 | Error, or only some segments downloaded (the merged file is still written) |
+| 2 | Invalid usage |
+| 130 | Interrupted |
+
 ## Notes
 
-- Password is prompted securely when not provided via `--password` or `AMCREST_PASSWORD`.
-- Individual recordings are downloaded to a temporary directory (`.amcrest_download`).
-- Videos are concatenated in chronological order.
-- If only some segments download, the merged file is still produced and the exit code is 1.
-- Amcrest cameras often record audio in G.711 PCM (`pcm_alaw`/`pcm_mulaw`). If `-c copy` fails when targeting MP4, the merger automatically falls back to `-c:a aac` while keeping video lossless.
-- Channel index is 0-based: `0` corresponds to the primary/only sensor on standalone cameras, and the first channel on multi-channel NVRs.
-- Gaps in recording coverage will appear as time jumps in the merged video.
-- Only video files (.mp4, .dav, .mkv, .avi, .asf, .264) are downloaded; snapshots (.jpg) are skipped.
+- Segments are downloaded to `.amcrest_download` in `--output-dir`, which is removed when the run ends. It is kept with `--keep-files`, or if the merge does not finish.
+- Segments are merged in chronological order. Gaps in recording coverage appear as time jumps.
+- Only video files (`.mp4`, `.dav`, `.mkv`, `.avi`, `.asf`, `.264`) are downloaded; snapshots are skipped.
+- Amcrest cameras often record G.711 audio (`pcm_alaw`/`pcm_mulaw`), which MP4 stream copy can reject. The merge then re-encodes the audio to AAC and still copies the video.
 - API endpoints used:
-  - `/cgi-bin/mediaFileFind.cgi` - Search for recordings
-  - `/cgi-bin/RPC_Loadfile/` - Download video files
+  - `/cgi-bin/global.cgi`: read the camera clock
+  - `/cgi-bin/mediaFileFind.cgi`: search for recordings
+  - `/cgi-bin/RPC_Loadfile/`: download video files
 
 ## Development
 
