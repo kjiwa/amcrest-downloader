@@ -88,7 +88,7 @@ def download_and_merge(
             return False
 
         removable = False
-        if not _merge(downloaded_files, output_file, output_format, reporter):
+        if not _merge(downloaded_files, output_file, output_format, reporter, cancel):
             return False
         removable = True
         reporter.finished(output_file)
@@ -126,9 +126,10 @@ def _merge(
     output_file: Path,
     output_format: str,
     reporter: Reporter,
+    cancel: threading.Event | None,
 ) -> bool:
     _logger.info(f"Starting merge: {len(downloaded_files)} files -> {output_file}")
     reporter.merging(len(downloaded_files), output_file)
 
     merger = VideoMerger(output_format)
-    return merger.merge(downloaded_files, output_file)
+    return merger.merge(downloaded_files, output_file, cancel)

@@ -18,7 +18,7 @@ class AmcrestAuthError(Exception):
 
 
 class Cancelled(Exception):
-    """Raised when a download is cancelled."""
+    """Raised when a download or merge is cancelled."""
 
 
 class AmcrestClient:

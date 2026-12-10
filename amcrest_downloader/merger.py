@@ -1,19 +1,30 @@
 import logging
+import tempfile
+import threading
 from fractions import Fraction
 from pathlib import Path
 
 import av
-from av.bitstream import BitStreamFilterContext
+
+from amcrest_downloader.api import Cancelled
 
 MUXERS = {"mkv": "matroska", "ts": "mpegts"}
-ANNEXB_FILTERS = {"h264": "h264_mp4toannexb", "hevc": "hevc_mp4toannexb"}
-NO_CODEC_TAG = "\0\0\0\0"
 # PyAV reports no supported codecs for MPEG-TS.
 MPEGTS_AUDIO_CODECS = {"aac", "ac3", "mp2", "mp3", "mp3float"}
+# Apple players need these tags kept. Others are left to the muxer, which rejects foreign ones.
+KEPT_CODEC_TAGS = {"avc1", "avc3", "hev1", "hvc1"}
+NO_CODEC_TAG = "\0\0\0\0"
+AUDIO_GAP_TOLERANCE = 0.05
+
+_logger = logging.getLogger(__name__)
 
 
-def _selected_streams(src: av.container.InputContainer) -> list:
-    return [*src.streams.video[:1], *src.streams.audio[:1]]
+def _write_concat_list(input_files: list[Path], list_file: Path) -> None:
+    lines = []
+    for input_file in input_files:
+        quoted = str(input_file.resolve()).replace("'", "'\\''")
+        lines.append(f"file '{quoted}'\n")
+    list_file.write_text("".join(lines), encoding="utf-8")
 
 
 def _can_hold_audio(out: av.container.OutputContainer, codec: str) -> bool:
@@ -22,108 +33,95 @@ def _can_hold_audio(out: av.container.OutputContainer, codec: str) -> bool:
     return codec in out.supported_codecs
 
 
-def _packet_end(packet: av.Packet) -> Fraction:
-    start = packet.dts if packet.pts is None else packet.pts
-    return (start + (packet.duration or 0)) * packet.time_base
-
-
-def _silence_like(frame: av.AudioFrame, samples: int) -> av.AudioFrame:
-    # PyAV's resampler rejects a frame that differs in format, layout or rate from earlier ones.
-    silence = av.AudioFrame(format=frame.format.name, layout=frame.layout, samples=samples)
-    silence.sample_rate = frame.sample_rate
-    for plane in silence.planes:
-        plane.update(bytes(plane.buffer_size))
-    return silence
-
-
-class _OutputStream:
-    """One output stream, fed by the matching stream of each input in turn."""
+class _CopyStream:
+    """An output stream that receives the input's packets without re-encoding."""
 
     def __init__(self, out: av.container.OutputContainer, template):
         self._out = out
+        self._stream = out.add_stream_from_template(template)
+        tag = template.codec_context.codec_tag
+        keeps_tag = out.format.name in ("mp4", "mov") and tag in KEPT_CODEC_TAGS
+        self._stream.codec_context.codec_tag = tag if keeps_tag else NO_CODEC_TAG
         self._last_dts = None
-        self._filter = None
-        self._encoded_seconds = Fraction(0)
-        self._input_offset = None
-        codec = template.codec_context.name
-        self._transcodes = template.type == "audio" and not _can_hold_audio(out, codec)
-        if self._transcodes:
-            self._stream = self._add_aac_stream(template)
-        else:
-            self._stream = self._add_copy_stream(template)
+        self._next_dts = 0
 
-    def _add_aac_stream(self, template):
-        context = template.codec_context
-        logging.getLogger(__name__).info(
-            f"Transcoding {context.name} audio to AAC for {self._out.format.name}"
-        )
-        # The AAC encoder rejects an unspecified layout such as '1 channels'.
-        layout = "mono" if context.channels == 1 else "stereo"
-        return self._out.add_stream("aac", rate=context.sample_rate, layout=layout)
-
-    def _add_copy_stream(self, template):
-        stream = self._out.add_stream_from_template(template)
-        codec = template.codec_context.name
-        if self._out.format.name == "avi" and codec in ANNEXB_FILTERS:
-            self._filter = BitStreamFilterContext(ANNEXB_FILTERS[codec], template, stream)
-        # AVI rejects foreign codec tags. Cleared last: the filter rewrites the codec parameters.
-        if template.container.format.name != self._out.format.name:
-            stream.codec_context.codec_tag = NO_CODEC_TAG
-        return stream
-
-    def start_input(self, offset: Fraction) -> None:
-        self._input_offset = offset
-
-    def write(self, packet: av.Packet, shift: Fraction) -> None:
-        if self._transcodes:
-            self._transcode(packet)
-        else:
-            self._copy(packet, shift)
+    def write(self, packet: av.Packet) -> None:
+        self._retime(packet)
+        self._out.mux(packet)
 
     def flush(self) -> None:
-        if self._transcodes:
-            self._out.mux(self._stream.encode())
+        pass
 
-    def _transcode(self, packet: av.Packet) -> None:
-        for frame in packet.decode():
-            self._fill_gap(frame)
-            self._encode(frame)
-
-    def _fill_gap(self, frame: av.AudioFrame) -> None:
-        """Pads with silence up to the input's offset before its first frame."""
-        if self._input_offset is None:
-            return
-        missing = round((self._input_offset - self._encoded_seconds) * frame.sample_rate)
-        self._input_offset = None
-        if missing > 0:
-            self._encode(_silence_like(frame, missing))
-
-    def _encode(self, frame: av.AudioFrame) -> None:
-        self._encoded_seconds += Fraction(frame.samples, frame.sample_rate)
-        # PyAV's audio FIFO rejects discontinuous pts, so the encoder retimes every frame.
-        frame.pts = None
-        self._out.mux(self._stream.encode(frame))
-
-    def _copy(self, packet: av.Packet, shift: Fraction) -> None:
-        time_base = packet.time_base
-        for filtered in self._filter.filter(packet) if self._filter else [packet]:
-            self._retime(filtered, time_base, shift)
-            self._out.mux(filtered)
-
-    def _retime(self, packet: av.Packet, time_base: Fraction, shift: Fraction) -> None:
+    def _retime(self, packet: av.Packet) -> None:
+        """Converts to the output time base, filling in missing or non-increasing timestamps."""
         # Read per packet: some muxers, AVI among them, change it when writing the header.
         target = self._stream.time_base
-        pts = packet.dts if packet.pts is None else packet.pts
-        dts = round((packet.dts * time_base + shift) / target)
-        # Unlike the ffmpeg CLI, the libav muxer rejects non-monotonic DTS instead of fixing it.
+        scale = packet.time_base / target
+        duration = round((packet.duration or 0) * scale)
+        dts = self._next_dts if packet.dts is None else round(packet.dts * scale)
         if self._last_dts is not None:
             dts = max(dts, self._last_dts + 1)
-        self._last_dts = dts
-        pts = max(round((pts * time_base + shift) / target), dts)
-        duration = round((packet.duration or 0) * time_base / target)
+        pts = dts if packet.pts is None else max(round(packet.pts * scale), dts)
+        self._last_dts, self._next_dts = dts, dts + duration
         packet.stream = self._stream
         packet.time_base = target
         packet.dts, packet.pts, packet.duration = dts, pts, duration
+
+
+class _AacStream:
+    """An output stream that re-encodes the input's audio to AAC."""
+
+    def __init__(self, out: av.container.OutputContainer, template):
+        context = template.codec_context
+        _logger.info(f"Transcoding {context.name} audio to AAC for {out.format.name}")
+        self._out = out
+        self._rate = context.sample_rate
+        # The AAC encoder rejects an unspecified layout such as '1 channels'.
+        self._layout = "mono" if context.channels == 1 else "stereo"
+        self._stream = out.add_stream("aac", rate=self._rate, layout=self._layout)
+        self._seconds = Fraction(0)
+        self._resampler = None
+        self._source = None
+
+    def write(self, packet: av.Packet) -> None:
+        for frame in packet.decode():
+            self._fill_gap(frame.time)
+            for resampled in self._resample(frame):
+                self._encode(resampled)
+
+    def flush(self) -> None:
+        self._out.mux(self._stream.encode())
+
+    def _fill_gap(self, time: float | None) -> None:
+        """Encodes silence up to time, since the encoder ignores timestamps."""
+        if time is None or time - self._seconds <= AUDIO_GAP_TOLERANCE:
+            return
+        samples = round((time - self._seconds) * self._rate)
+        silence = av.AudioFrame(format="fltp", layout=self._layout, samples=samples)
+        silence.sample_rate = self._rate
+        for plane in silence.planes:
+            plane.update(bytes(plane.buffer_size))
+        self._encode(silence)
+
+    def _resample(self, frame: av.AudioFrame) -> list[av.AudioFrame]:
+        # A resampler is fixed to its first frame's parameters, which can change between segments.
+        source = (frame.format.name, frame.layout.name, frame.sample_rate)
+        if source != self._source:
+            self._source = source
+            self._resampler = av.AudioResampler(format="fltp", layout=self._layout, rate=self._rate)
+        return self._resampler.resample(frame)
+
+    def _encode(self, frame: av.AudioFrame) -> None:
+        self._seconds += Fraction(frame.samples, self._rate)
+        # PyAV's audio FIFO rejects discontinuous pts.
+        frame.pts = None
+        self._out.mux(self._stream.encode(frame))
+
+
+def _output_stream(out: av.container.OutputContainer, template) -> _CopyStream | _AacStream:
+    if template.type == "audio" and not _can_hold_audio(out, template.codec_context.name):
+        return _AacStream(out, template)
+    return _CopyStream(out, template)
 
 
 class VideoMerger:
@@ -133,65 +131,65 @@ class VideoMerger:
         if output_format.lower() not in self.SUPPORTED_FORMATS:
             raise ValueError(f"Unsupported format: {output_format}")
         self._output_format = output_format.lower()
-        self._logger = logging.getLogger(__name__)
 
-    def merge(self, input_files: list[Path], output_file: Path) -> bool:
+    def merge(
+        self,
+        input_files: list[Path],
+        output_file: Path,
+        cancel: threading.Event | None = None,
+    ) -> bool:
         if not input_files:
             raise ValueError("No input files to merge")
 
-        self._logger.info(f"Starting merge of {len(input_files)} files to {output_file}")
+        _logger.info(f"Starting merge of {len(input_files)} files to {output_file}")
         output_file.parent.mkdir(parents=True, exist_ok=True)
         # Merged beside the target, so a failure never touches an existing output.
         partial = output_file.with_name(f".{output_file.name}.partial")
         try:
-            self._remux(input_files, partial)
+            self._concatenate(input_files, partial, cancel)
             partial.replace(output_file)
         except (av.FFmpegError, ValueError) as e:
-            self._logger.error(f"Merge failed for {output_file}: {e}")
+            _logger.error(f"Merge failed for {output_file}: {e}")
             return False
         finally:
             self._remove_partial_output(partial)
 
-        self._logger.info(f"Merge completed successfully: {output_file}")
+        _logger.info(f"Merge completed successfully: {output_file}")
         return True
 
     def _remove_partial_output(self, partial: Path) -> None:
         try:
             partial.unlink(missing_ok=True)
         except OSError as e:
-            self._logger.warning(f"Could not delete partial output {partial}: {e}")
+            _logger.warning(f"Could not delete partial output {partial}: {e}")
 
-    def _remux(self, input_files: list[Path], output_file: Path) -> None:
+    def _concatenate(
+        self, input_files: list[Path], output_file: Path, cancel: threading.Event | None
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            list_file = Path(temp_dir) / "concat.txt"
+            _write_concat_list(input_files, list_file)
+            options = {"safe": "0", "fflags": "+genpts"}
+            with av.open(str(list_file), format="concat", options=options) as src:
+                self._remux(src, output_file, cancel)
+
+    def _remux(
+        self,
+        src: av.container.InputContainer,
+        output_file: Path,
+        cancel: threading.Event | None,
+    ) -> None:
         muxer = MUXERS.get(self._output_format, self._output_format)
         options = {"avoid_negative_ts": "make_zero"}
         with av.open(str(output_file), "w", format=muxer, container_options=options) as out:
-            outputs = {}
-            offset = Fraction(0)
-            for input_file in input_files:
-                with av.open(str(input_file)) as src:
-                    if not outputs:
-                        outputs = self._create_outputs(out, src)
-                    offset = self._append(src, outputs, offset)
+            streams = [*src.streams.video[:1], *src.streams.audio[:1]]
+            outputs = {stream.index: _output_stream(out, stream) for stream in streams}
+            out.start_encoding()
+            for packet in src.demux(streams):
+                if cancel is not None and cancel.is_set():
+                    raise Cancelled("Merge cancelled")
+                # Demuxing ends with an empty packet per stream.
+                if packet.size:
+                    outputs[packet.stream.index].write(packet)
             for output in outputs.values():
                 output.flush()
-
-    def _create_outputs(self, out, src) -> dict[str, _OutputStream]:
-        outputs = {stream.type: _OutputStream(out, stream) for stream in _selected_streams(src)}
-        out.start_encoding()
-        return outputs
-
-    def _append(self, src, outputs: dict[str, _OutputStream], offset: Fraction) -> Fraction:
-        """Writes one input at offset and returns the offset of the next."""
-        streams = [stream for stream in _selected_streams(src) if stream.type in outputs]
-        shift = offset - Fraction(src.start_time or 0, av.time_base)
-        end = offset
-        for output in outputs.values():
-            output.start_input(offset)
-        for packet in src.demux(streams):
-            if packet.dts is None:
-                continue
-            end = max(end, shift + _packet_end(packet))
-            outputs[packet.stream.type].write(packet, shift)
-        if src.duration:
-            return offset + Fraction(src.duration, av.time_base)
-        return end
