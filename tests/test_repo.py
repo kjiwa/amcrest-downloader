@@ -17,6 +17,11 @@ INLINE_PYTHON_RE = re.compile(r"\bpython3? -c\b")
 NOTICES = ROOT / "packaging" / "amcrest_downloader_gui" / "THIRD_PARTY_NOTICES.txt"
 # What the notices call each requirement the app pins.
 NOTICE_NAMES = {"av": "PyAV", "PySide6-Essentials": "PySide6"}
+# In the notices, "* Name (License)" lists a component and a ruled name heads its text.
+COMPONENT_RE = re.compile(r"^\* (.+?) \(([^()]*)\)$")
+TEXT_HEADING_RE = re.compile(r"^={78}\n(.+)\n={78}$", re.MULTILINE)
+# Their texts are the files beside the notices.
+GNU_LICENSE_RE = re.compile(r"L?GPL\b")
 
 
 def _tracked_files(*patterns: str) -> list[Path]:
@@ -120,6 +125,16 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("LICENSE", self.app["sources"])
         for name in ("GPL-3.0.txt", "LGPL-3.0.txt"):
             self.assertTrue((NOTICES.parent / name).is_file(), name)
+
+    @unittest.skipUnless(_in_work_tree(), "the sdist has no packaging directory")
+    def test_notices_hold_the_text_of_every_license_but_the_gnu_ones(self):
+        listing, _, texts = NOTICES.read_text().partition("\nLicense texts\n")
+        entries = [line for line in listing.splitlines() if line.startswith("* ")]
+        self.assertTrue(entries)
+        matches = [(entry, COMPONENT_RE.match(entry)) for entry in entries]
+        self.assertEqual([entry for entry, match in matches if not match], [])
+        needed = [m[1] for _, m in matches if not GNU_LICENSE_RE.match(m[2])]
+        self.assertEqual(TEXT_HEADING_RE.findall(texts), needed)
 
     @unittest.skipUnless(_in_work_tree(), "the sdist has no packaging directory")
     def test_each_app_pin_matches_its_floor_and_the_notices(self):
