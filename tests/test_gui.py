@@ -333,7 +333,8 @@ class LayoutTests(WindowTestCase):
 
     def test_window_geometry_is_remembered(self):
         _application.processEvents()
-        size = self.window.size() + QSize(20, 10)
+        # Restoring clamps to the screen, and the offscreen one is only 800 wide.
+        size = self.window.minimumSizeHint() + QSize(20, 10)
         self.window.resize(size)
         _application.processEvents()
         self.window.close()
@@ -353,6 +354,68 @@ class LayoutTests(WindowTestCase):
 
         self.assertTrue(results.empty_label.isVisible())
         self.assertTrue(results.empty_label.text().startswith("No recordings between"))
+
+    def test_the_saved_file_name_fits_on_one_line_at_the_default_size(self):
+        _application.processEvents()
+        size = self.window.size()
+        self._find_and_download()
+        self._wait_for_message("Saved merged_20260116_080000.mp4.")
+        _application.processEvents()
+
+        message = self.window.status.message
+        self.assertLess(message.height(), 2 * message.fontMetrics().height())
+        self.assertEqual(self.window.size(), size)
+
+    def test_a_long_error_is_not_clipped_at_the_minimum_size(self):
+        self.client.find_recordings.return_value = [_recording(i) for i in range(30)]
+        self._fill_form()
+        self._find()
+        self.window.status.error("http://" + "x" * 293)
+        _application.processEvents()
+        self.window.resize(self.window.minimumSizeHint())
+        _application.processEvents()
+
+        message = self.window.status.message
+        bottom = message.mapTo(self.window, QPoint(0, message.height())).y()
+        self.assertLessEqual(bottom, self.window.height())
+
+    def test_swapping_the_status_buttons_does_not_widen_the_window(self):
+        self.window.status.merge_failed(self.temp_dir)
+        _application.processEvents()
+        width = self.window.width()
+
+        self.window.status.busy("")
+        _application.processEvents()
+
+        self.assertEqual(self.window.width(), width)
+
+    def test_the_start_hint_is_hidden_while_a_search_runs(self):
+        outcomes = {
+            "cancel": ([_recording(0)], "Cancelled."),
+            "error": (AmcrestAuthError("Authentication failed"), "Authentication failed"),
+        }
+        self._fill_form()
+        for name, (outcome, message) in outcomes.items():
+            with self.subTest(name):
+                release = threading.Event()
+                self.addCleanup(release.set)
+
+                def hang(*args, release=release, outcome=outcome):
+                    release.wait(5)
+                    if isinstance(outcome, Exception):
+                        raise outcome
+                    return outcome
+
+                self.client.find_recordings.side_effect = hang
+                self.window.find_button.click()
+                self._wait_until(lambda: self._message().startswith("Searching"))
+                self.assertEqual(self.window.results.empty_label.text(), "")
+
+                if name == "cancel":
+                    self.window.status.cancel_button.click()
+                release.set()
+                self._wait_for_message(message)
+                self.assertEqual(self.window.results.empty_label.text(), START_HINT)
 
     def test_download_becomes_the_default_after_a_search(self):
         find, download = self.window.find_button, self.window.download_button

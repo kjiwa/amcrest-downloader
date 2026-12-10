@@ -18,7 +18,6 @@ from amcrest_downloader.gui.window import Window
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "assets" / "gui.png"
-WIDTH = 1000
 TIMEOUT_SECONDS = 30
 
 
@@ -83,7 +82,6 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="amcrest-") as temp_dir, _mock_camera() as port:
         settings = QSettings(str(Path(temp_dir) / "settings.ini"), QSettings.Format.IniFormat)
         window = Window(settings)
-        window.resize(WIDTH, window.sizeHint().height())
         window.show()
         try:
             _fill_form(window, port)

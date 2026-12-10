@@ -7,6 +7,8 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QPushButton,
     QSizePolicy,
+    QSpacerItem,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -69,7 +71,14 @@ class Window(QMainWindow):
         layout = QVBoxLayout()
         layout.addWidget(self.results, stretch=1)
         layout.addLayout(self._status_row())
+        layout.addItem(self._status_row_reserve())
         return layout
+
+    def _status_row_reserve(self) -> QSpacerItem:
+        """Widen the default size so that showing the status does not resize the window."""
+        spacing = self.style().pixelMetric(QStyle.PixelMetric.PM_LayoutHorizontalSpacing)
+        width = self.status.one_line_width() + spacing + self.download_button.sizeHint().width()
+        return QSpacerItem(width, 0, QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
     def _status_row(self) -> QHBoxLayout:
         self.download_button = QPushButton("Download and merge")
@@ -125,6 +134,7 @@ class Window(QMainWindow):
         if request is None:
             return
         self._clear_results()
+        self.results.placeholder("")
         self._start(request)
         self.status.busy("")
         self.search_requested.emit(request)
@@ -165,6 +175,11 @@ class Window(QMainWindow):
         self.results.placeholder(START_HINT)
         self.download_button.setEnabled(False)
         self._set_default(self.find_button)
+
+    def _restore_start_hint(self) -> None:
+        """After a search that ended without a result; a download keeps its recordings."""
+        if not self._recordings:
+            self.results.placeholder(START_HINT)
 
     def _set_default(self, button: QPushButton) -> None:
         for candidate in (self.find_button, self.download_button):
@@ -228,6 +243,7 @@ class Window(QMainWindow):
     # A merge that raises emits merge_failed first, then failed or cancelled.
     def _on_failed(self, message: str) -> None:
         self._set_running(False)
+        self._restore_start_hint()
         if self._kept_segments:
             self.status.merge_failed(self._kept_segments, message)
         else:
@@ -235,6 +251,7 @@ class Window(QMainWindow):
 
     def _on_cancelled(self) -> None:
         self._set_running(False)
+        self._restore_start_hint()
         self.status.cancelled(self._kept_segments)
 
     def closeEvent(self, event: QCloseEvent) -> None:

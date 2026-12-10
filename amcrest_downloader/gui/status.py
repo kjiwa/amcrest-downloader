@@ -13,6 +13,10 @@ from PySide6.QtWidgets import (
 
 from amcrest_downloader.gui.message import Message
 
+# About the widest message after a successful download, so its file name is never broken.
+# The trailing character covers the text cursor.
+SAMPLE_MESSAGE = "Saved merged_00000000_000000_2.mp4.x"
+
 
 class Status(QWidget):
     def __init__(self, parent: QWidget | None = None):
@@ -34,6 +38,7 @@ class Status(QWidget):
         size = self.style().pixelMetric(QStyle.PixelMetric.PM_SmallIconSize)
         self.icon.setPixmap(warning.pixmap(size, size))
         self.message = Message()
+        self.message.setMinimumWidth(self.message.fontMetrics().horizontalAdvance(SAMPLE_MESSAGE))
 
         row = QHBoxLayout()
         row.addWidget(self.icon, alignment=Qt.AlignmentFlag.AlignTop)
@@ -41,6 +46,12 @@ class Status(QWidget):
         for button in (self.cancel_button, self.retry_button, self.open_button):
             row.addWidget(button, alignment=Qt.AlignmentFlag.AlignBottom)
         return row
+
+    def one_line_width(self) -> int:
+        """The width that shows the icon, the sample message, and one button."""
+        spacing = self.style().pixelMetric(QStyle.PixelMetric.PM_LayoutHorizontalSpacing)
+        icon, button = self.icon.sizeHint().width(), self.open_button.sizeHint().width()
+        return icon + self.message.minimumWidth() + button + 2 * spacing
 
     def clear(self) -> None:
         self.message.clear()
@@ -86,6 +97,7 @@ class Status(QWidget):
         progress: tuple[int, int] | None = None,
     ) -> None:
         """A progress total of 0 shows a busy bar."""
+        self._show_buttons(buttons)
         # Error text comes from the camera and the network stack, so it is never markup.
         self.message.setPlainText(text)
         self.icon.setVisible(warning)
@@ -94,7 +106,11 @@ class Status(QWidget):
             done, total = progress
             self.progress_bar.setRange(0, total)
             self.progress_bar.setValue(done)
-        self.cancel_button.setEnabled(True)
-        for button in (self.cancel_button, self.retry_button, self.open_button):
-            button.setVisible(button in buttons)
         self.show()
+
+    def _show_buttons(self, buttons: tuple[QPushButton, ...]) -> None:
+        self.cancel_button.setEnabled(True)
+        every = (self.cancel_button, self.retry_button, self.open_button)
+        # Hiding first keeps all three from being visible at once, which widens the window.
+        for button in sorted(every, key=lambda button: button in buttons):
+            button.setVisible(button in buttons)
