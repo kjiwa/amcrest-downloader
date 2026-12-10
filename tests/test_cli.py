@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from amcrest_downloader import cli as cli_module
+from amcrest_downloader import job
 from amcrest_downloader.api import AmcrestAuthError
 from amcrest_downloader.cli import CLI, configure_logging, main
 from amcrest_downloader.merger import VideoMerger
@@ -24,7 +25,7 @@ class TestCLI(unittest.TestCase):
         self.mock_stdout = self._stdout_patch.start()
         self.mock_stderr = self._stderr_patch.start()
         self._which_patch = patch(
-            "amcrest_downloader.cli.shutil.which", return_value="/usr/bin/ffmpeg"
+            "amcrest_downloader.merger.shutil.which", return_value="/usr/bin/ffmpeg"
         )
         self._which_patch.start()
 
@@ -132,7 +133,7 @@ class TestCLI(unittest.TestCase):
         work_dir = self.temp_dir / ".amcrest_download"
         work_dir.mkdir(parents=True, exist_ok=True)
         (work_dir / "leftover.mp4").write_text("data")
-        self.cli._cleanup_work_dir(self.temp_dir, keep_files=False)
+        job.cleanup(job.work_dir(self.temp_dir), keep_files=False)
         self.assertFalse(work_dir.exists())
 
     @patch.dict(os.environ, {"AMCREST_PASSWORD": "env_password"})
@@ -205,8 +206,8 @@ class TestCLI(unittest.TestCase):
         )
         self.assertEqual(exit_code, 130)
 
-    @patch("amcrest_downloader.cli.VideoMerger")
-    @patch("amcrest_downloader.cli.RecordingDownloader")
+    @patch("amcrest_downloader.job.VideoMerger")
+    @patch("amcrest_downloader.job.RecordingDownloader")
     @patch("amcrest_downloader.cli.AmcrestClient")
     def test_full_download_and_merge_flow(
         self, mock_client_cls, mock_downloader_cls, mock_merger_cls
@@ -343,7 +344,7 @@ class TestCLI(unittest.TestCase):
         )
         self.assertEqual(exit_code, 0)
 
-    @patch("amcrest_downloader.cli.RecordingDownloader")
+    @patch("amcrest_downloader.job.RecordingDownloader")
     @patch("amcrest_downloader.cli.AmcrestClient")
     def test_run_download_none_succeeded(self, mock_client_cls, mock_downloader_cls):
         mock_client = MagicMock()
@@ -378,8 +379,8 @@ class TestCLI(unittest.TestCase):
         )
         self.assertEqual(exit_code, 1)
 
-    @patch("amcrest_downloader.cli.VideoMerger")
-    @patch("amcrest_downloader.cli.RecordingDownloader")
+    @patch("amcrest_downloader.job.VideoMerger")
+    @patch("amcrest_downloader.job.RecordingDownloader")
     @patch("amcrest_downloader.cli.AmcrestClient")
     def test_run_merge_failure(self, mock_client_cls, mock_downloader_cls, mock_merger_cls):
         mock_client = MagicMock()
@@ -442,13 +443,12 @@ class TestCLI(unittest.TestCase):
         )
         self.assertEqual(exit_code, 1)
 
-    @patch("amcrest_downloader.cli.VideoMerger")
-    @patch("amcrest_downloader.cli.RecordingDownloader")
+    @patch("amcrest_downloader.job.VideoMerger")
+    @patch("amcrest_downloader.job.RecordingDownloader")
     @patch("amcrest_downloader.cli.AmcrestClient")
     def test_output_format_inferred_from_output_file(
         self, mock_client_cls, mock_downloader_cls, mock_merger_cls
     ):
-        mock_merger_cls.SUPPORTED_FORMATS = {"mp4", "mkv", "avi", "mov", "ts"}
         mock_client = MagicMock()
         mock_client.__enter__.return_value = mock_client
         mock_client.find_recordings.return_value = [
@@ -572,7 +572,7 @@ class TestCLI(unittest.TestCase):
 
     @patch("amcrest_downloader.cli.AmcrestClient")
     def test_missing_ffmpeg_fails_before_searching(self, mock_client_cls):
-        with patch("amcrest_downloader.cli.shutil.which", return_value=None):
+        with patch("amcrest_downloader.merger.shutil.which", return_value=None):
             self.assertEqual(self.cli.run(self._base_args()), 1)
         self.assertIn(
             "Error: ffmpeg not found. Please install ffmpeg.", self.mock_stderr.getvalue()
@@ -586,13 +586,13 @@ class TestCLI(unittest.TestCase):
         mock_client.find_recordings.return_value = [self._rec()]
         mock_client_cls.return_value = mock_client
 
-        with patch("amcrest_downloader.cli.shutil.which", return_value=None):
+        with patch("amcrest_downloader.merger.shutil.which", return_value=None):
             self.assertEqual(self.cli.run(self._base_args("--list-only")), 0)
 
     def _run_with_failing_download(self, download_all, *extra):
         with (
             patch("amcrest_downloader.cli.AmcrestClient") as mock_client_cls,
-            patch("amcrest_downloader.cli.RecordingDownloader") as mock_downloader_cls,
+            patch("amcrest_downloader.job.RecordingDownloader") as mock_downloader_cls,
         ):
             mock_client = MagicMock()
             mock_client.__enter__.return_value = mock_client
@@ -602,7 +602,7 @@ class TestCLI(unittest.TestCase):
             return self.cli.run(self._base_args("--output-dir", str(self.temp_dir), *extra))
 
     def test_work_dir_removed_when_download_raises(self):
-        def download_all(recordings, work_dir, progress_callback=None):
+        def download_all(recordings, work_dir, progress_callback=None, cancel=None):
             work_dir.mkdir(parents=True)
             (work_dir / "partial.mp4").write_text("data")
             raise AmcrestAuthError("bad credentials")
@@ -611,7 +611,7 @@ class TestCLI(unittest.TestCase):
         self.assertFalse((self.temp_dir / ".amcrest_download").exists())
 
     def test_work_dir_removed_when_nothing_downloaded(self):
-        def download_all(recordings, work_dir, progress_callback=None):
+        def download_all(recordings, work_dir, progress_callback=None, cancel=None):
             work_dir.mkdir(parents=True)
             return []
 
@@ -619,7 +619,7 @@ class TestCLI(unittest.TestCase):
         self.assertFalse((self.temp_dir / ".amcrest_download").exists())
 
     def test_work_dir_kept_with_keep_files_when_download_raises(self):
-        def download_all(recordings, work_dir, progress_callback=None):
+        def download_all(recordings, work_dir, progress_callback=None, cancel=None):
             work_dir.mkdir(parents=True)
             raise RuntimeError("boom")
 
@@ -627,14 +627,14 @@ class TestCLI(unittest.TestCase):
         self.assertTrue((self.temp_dir / ".amcrest_download").exists())
 
     def _run_with_merge(self, merge_result, downloaded=1, found=1, *extra):
-        def download_all(recordings, work_dir, progress_callback=None):
+        def download_all(recordings, work_dir, progress_callback=None, cancel=None):
             work_dir.mkdir(parents=True)
             return [work_dir / f"seg{i}.mp4" for i in range(downloaded)]
 
         with (
             patch("amcrest_downloader.cli.AmcrestClient") as mock_client_cls,
-            patch("amcrest_downloader.cli.RecordingDownloader") as mock_downloader_cls,
-            patch("amcrest_downloader.cli.VideoMerger") as mock_merger_cls,
+            patch("amcrest_downloader.job.RecordingDownloader") as mock_downloader_cls,
+            patch("amcrest_downloader.job.VideoMerger") as mock_merger_cls,
         ):
             mock_client = MagicMock()
             mock_client.__enter__.return_value = mock_client
@@ -669,7 +669,7 @@ class TestCLI(unittest.TestCase):
     def _merge_target(self, *extra):
         with (
             patch("amcrest_downloader.cli.AmcrestClient") as mock_client_cls,
-            patch("amcrest_downloader.cli.RecordingDownloader") as mock_downloader_cls,
+            patch("amcrest_downloader.job.RecordingDownloader") as mock_downloader_cls,
             patch.object(VideoMerger, "merge", autospec=True, return_value=True) as merge,
         ):
             mock_client = MagicMock()
@@ -693,7 +693,7 @@ class TestCLI(unittest.TestCase):
                     (self.temp_dir / f"clip.{expected}", expected),
                 )
 
-    @patch("amcrest_downloader.cli.RecordingDownloader")
+    @patch("amcrest_downloader.job.RecordingDownloader")
     @patch("amcrest_downloader.cli.AmcrestClient")
     def test_unsupported_output_extension_fails_before_connecting(
         self, mock_client_cls, mock_downloader_cls
@@ -721,7 +721,7 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(self.cli.run(args), 0)
 
     def test_work_dir_removed_on_keyboard_interrupt(self):
-        def download_all(recordings, work_dir, progress_callback=None):
+        def download_all(recordings, work_dir, progress_callback=None, cancel=None):
             work_dir.mkdir(parents=True)
             raise KeyboardInterrupt
 

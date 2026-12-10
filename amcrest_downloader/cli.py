@@ -2,13 +2,12 @@ import argparse
 import getpass
 import logging
 import os
-import shutil
 import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+from amcrest_downloader import job
 from amcrest_downloader.api import AmcrestClient
-from amcrest_downloader.downloader import RecordingDownloader
 from amcrest_downloader.merger import VideoMerger
 from amcrest_downloader.models import Recording, TimeRange
 
@@ -78,6 +77,70 @@ def _with_video_extension(output_file: Path, default_format: str) -> tuple[Path,
             f"Unsupported output file extension '{output_file.suffix}'; use one of: {supported}"
         )
     return output_file, suffix_format
+
+
+class ConsoleReporter:
+    def searching(self, channel: int, start: str, end: str) -> None:
+        print(f"Searching for channel {channel} recordings between {start} and {end}...")
+
+    def found(self, recordings: list[Recording]) -> None:
+        if not recordings:
+            print("No recordings found in the specified time range.")
+        else:
+            print(f"Found {len(recordings)} recording segment(s).")
+
+    def downloading(self, total: int) -> None:
+        print("Downloading recording segments...")
+
+    def progress(self, completed: int, total: int) -> None:
+        percent = (completed / total) * 100 if total > 0 else 0
+        print(f"Progress: [{completed}/{total}] ({percent:.1f}%)", end="\r", flush=True)
+
+    def downloaded(self, count: int, total: int) -> None:
+        print()
+        if not count:
+            print("No files were downloaded successfully.", file=sys.stderr)
+        elif count < total:
+            print(
+                f"Warning: Only {count} of {total} segments downloaded successfully.",
+                file=sys.stderr,
+            )
+
+    def merging(self, count: int, output_file: Path) -> None:
+        print(f"Merging {count} segment(s) into {output_file.name}...")
+
+    def finished(self, output_file: Path) -> None:
+        print(f"Successfully generated: {output_file}")
+
+    def merge_failed(self, work_dir: Path) -> None:
+        print(f"Merge failed; segments kept in {work_dir}", file=sys.stderr)
+
+    def render_table(self, recordings: list[Recording]) -> None:
+        total_size = sum(r.file_size for r in recordings)
+        total_duration = sum(r.duration_seconds for r in recordings)
+
+        header = (
+            f"{'#':<4} {'Start Time':<20} {'End Time':<20} "
+            f"{'Duration':<10} {'Size':<10} {'File Path'}"
+        )
+        divider = "-" * len(header)
+        print("\n" + divider)
+        print(header)
+        print(divider)
+
+        for idx, rec in enumerate(recordings, 1):
+            dur = f"{int(rec.duration_seconds)}s"
+            size = _format_size(rec.file_size)
+            print(
+                f"{idx:<4} {rec.start_time!s:<20} {rec.end_time!s:<20} "
+                f"{dur:<10} {size:<10} {rec.file_path}"
+            )
+
+        print(divider)
+        print(
+            f"Total: {len(recordings)} files | Duration: {int(total_duration)}s | "
+            f"Size: {_format_size(total_size)}\n"
+        )
 
 
 class CLI:
@@ -231,66 +294,37 @@ class CLI:
         target = None if args.list_only else self._output_target(args, time_range)
         password = self._resolve_password(args.password)
 
+        reporter = ConsoleReporter()
         with self._create_client(args, password) as client:
-            search_range = self._to_camera_range(client, time_range)
-            recordings = self._search_recordings(client, search_range, args.channel)
+            search_range = job.to_camera_range(client, time_range)
+            recordings = job.search(client, search_range, args.channel, reporter)
             if not recordings:
                 return 0
 
             if target is None:
-                self._render_table(recordings)
+                reporter.render_table(recordings)
                 return 0
 
-            return self._download_and_merge(client, recordings, args, target)
+            output_file, output_format = target
+            succeeded = job.download_and_merge(
+                client,
+                recordings,
+                output_file=output_file,
+                output_format=output_format,
+                output_dir=args.output_dir,
+                keep_files=args.keep_files,
+                max_concurrent=args.max_concurrent,
+                reporter=reporter,
+            )
+            return 0 if succeeded else 1
 
     def _output_target(self, args: argparse.Namespace, time_range: TimeRange) -> tuple[Path, str]:
         if args.output_file is None:
-            timestamp = time_range.start.strftime("%Y%m%d_%H%M%S")
-            filename = f"merged_{timestamp}.{args.output_format}"
+            filename = job.default_output_name(time_range, args.output_format)
             return args.output_dir / filename, args.output_format
 
         output_file, output_format = _with_video_extension(args.output_file, args.output_format)
         return args.output_dir / output_file, output_format
-
-    def _download_and_merge(
-        self,
-        client: AmcrestClient,
-        recordings: list[Recording],
-        args: argparse.Namespace,
-        target: tuple[Path, str],
-    ) -> int:
-        output_file, output_format = target
-        removable = True
-        try:
-            downloaded_files = self._download_recordings(
-                client, recordings, args.output_dir, args.max_concurrent
-            )
-            if not downloaded_files:
-                print("No files were downloaded successfully.", file=sys.stderr)
-                return 1
-
-            partial = len(downloaded_files) < len(recordings)
-            if partial:
-                print(
-                    f"Warning: Only {len(downloaded_files)} of {len(recordings)} "
-                    "segments downloaded successfully.",
-                    file=sys.stderr,
-                )
-
-            removable = False
-            if not self._merge_recordings(downloaded_files, output_file, output_format):
-                return 1
-            removable = True
-            print(f"Successfully generated: {output_file}")
-            return 1 if partial else 0
-        finally:
-            if removable:
-                self._cleanup_work_dir(args.output_dir, args.keep_files)
-            else:
-                print(
-                    f"Merge failed; segments kept in {self._work_dir(args.output_dir)}",
-                    file=sys.stderr,
-                )
 
     def _resolve_password(self, cli_password: str | None) -> str:
         if cli_password:
@@ -309,13 +343,6 @@ class CLI:
         except ValueError as e:
             raise ValueError(f"Invalid date/time range: {e}") from e
 
-    def _to_camera_range(self, client: AmcrestClient, time_range: TimeRange) -> TimeRange:
-        if time_range.start.tzinfo is None:
-            return time_range
-        offset = client.utc_offset()
-        self._logger.info(f"Camera UTC offset: {offset}")
-        return time_range.to_camera_local(offset)
-
     def _create_client(self, args: argparse.Namespace, password: str) -> AmcrestClient:
         return AmcrestClient(
             host=args.host,
@@ -326,96 +353,6 @@ class CLI:
             verify_ssl=not args.no_verify_ssl,
             max_connections=args.max_concurrent,
         )
-
-    def _search_recordings(
-        self, client: AmcrestClient, time_range: TimeRange, channel: int
-    ) -> list[Recording]:
-        start_str, end_str = time_range.to_amcrest_format()
-        self._logger.info(
-            f"Searching for recordings: channel={channel}, start={start_str}, end={end_str}"
-        )
-        print(f"Searching for channel {channel} recordings between {start_str} and {end_str}...")
-
-        recordings = client.find_recordings(time_range, channel)
-        if not recordings:
-            print("No recordings found in the specified time range.")
-        else:
-            print(f"Found {len(recordings)} recording segment(s).")
-
-        return recordings
-
-    def _render_table(self, recordings: list[Recording]) -> None:
-        total_size = sum(r.file_size for r in recordings)
-        total_duration = sum(r.duration_seconds for r in recordings)
-
-        header = (
-            f"{'#':<4} {'Start Time':<20} {'End Time':<20} "
-            f"{'Duration':<10} {'Size':<10} {'File Path'}"
-        )
-        divider = "-" * len(header)
-        print("\n" + divider)
-        print(header)
-        print(divider)
-
-        for idx, rec in enumerate(recordings, 1):
-            dur = f"{int(rec.duration_seconds)}s"
-            size = _format_size(rec.file_size)
-            print(
-                f"{idx:<4} {rec.start_time!s:<20} {rec.end_time!s:<20} "
-                f"{dur:<10} {size:<10} {rec.file_path}"
-            )
-
-        print(divider)
-        print(
-            f"Total: {len(recordings)} files | Duration: {int(total_duration)}s | "
-            f"Size: {_format_size(total_size)}\n"
-        )
-
-    def _download_recordings(
-        self,
-        client: AmcrestClient,
-        recordings: list[Recording],
-        output_dir: Path,
-        max_concurrent: int,
-    ) -> list[Path]:
-        downloader = RecordingDownloader(client, max_concurrent=max_concurrent)
-        work_dir = self._work_dir(output_dir)
-
-        self._logger.info(
-            f"Starting download: {len(recordings)} recordings, max_concurrent={max_concurrent}"
-        )
-        print("Downloading recording segments...")
-        downloaded_files = downloader.download_all(
-            recordings, work_dir, progress_callback=self._print_progress
-        )
-        print()
-        return downloaded_files
-
-    def _merge_recordings(
-        self,
-        downloaded_files: list[Path],
-        output_file: Path,
-        output_format: str,
-    ) -> bool:
-        self._logger.info(f"Starting merge: {len(downloaded_files)} files -> {output_file}")
-        print(f"Merging {len(downloaded_files)} segment(s) into {output_file.name}...")
-
-        merger = VideoMerger(output_format)
-        return merger.merge(downloaded_files, output_file)
-
-    @staticmethod
-    def _work_dir(output_dir: Path) -> Path:
-        return output_dir / ".amcrest_download"
-
-    def _cleanup_work_dir(self, output_dir: Path, keep_files: bool) -> None:
-        if not keep_files:
-            work_dir = self._work_dir(output_dir)
-            self._logger.debug(f"Cleaning up work directory: {work_dir}")
-            shutil.rmtree(work_dir, ignore_errors=True)
-
-    def _print_progress(self, completed: int, total: int) -> None:
-        percent = (completed / total) * 100 if total > 0 else 0
-        print(f"Progress: [{completed}/{total}] ({percent:.1f}%)", end="\r", flush=True)
 
 
 def main(argv: list[str] | None = None) -> int:

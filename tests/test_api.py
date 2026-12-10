@@ -1,3 +1,4 @@
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -5,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import requests
 
-from amcrest_downloader.api import AmcrestAuthError, AmcrestClient
+from amcrest_downloader.api import AmcrestAuthError, AmcrestClient, Cancelled
 from amcrest_downloader.models import Recording, TimeRange
 
 
@@ -227,7 +228,7 @@ class TestAmcrestClientParsing(unittest.TestCase):
             )
             dest = Path(td) / "out.mp4"
 
-            def simulate_stream(url, local_path):
+            def simulate_stream(url, local_path, cancel):
                 local_path.write_text("video binary data")
 
             mock_stream.side_effect = simulate_stream
@@ -247,7 +248,7 @@ class TestAmcrestClientParsing(unittest.TestCase):
             )
             dest = Path(td) / "out.mp4"
 
-            def simulate_fail(url, local_path):
+            def simulate_fail(url, local_path, cancel):
                 local_path.write_text("partial corrupt data")
                 raise ConnectionResetError("Connection lost")
 
@@ -262,6 +263,29 @@ class TestAmcrestClientParsing(unittest.TestCase):
 
             self.assertFalse(dest.exists())
             self.assertFalse((Path(td) / "out.mp4.part").exists())
+
+    def test_download_recording_cancelled_removes_part_file(self):
+        import tempfile
+
+        resp = MagicMock(status_code=200)
+        resp.__enter__.return_value = resp
+        resp.iter_content.return_value = [b"chunk"]
+        cancel = threading.Event()
+        cancel.set()
+
+        with tempfile.TemporaryDirectory() as td:
+            rec = Recording(
+                start_time=datetime(2026, 1, 16, 8, 0, 0),
+                end_time=datetime(2026, 1, 16, 8, 15, 0),
+                file_path=Path("/mnt/sd/test.mp4"),
+            )
+            with (
+                patch.object(self.client._session, "get", return_value=resp),
+                self.assertRaises(Cancelled),
+            ):
+                self.client.download_recording(rec, Path(td) / "out.mp4", cancel)
+
+            self.assertEqual(list(Path(td).iterdir()), [])
 
     def test_url_construction_ipv6(self):
         c1 = AmcrestClient("[::1]", "admin", "pass")

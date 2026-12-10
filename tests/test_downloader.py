@@ -1,13 +1,14 @@
 import logging
 import shutil
 import tempfile
+import threading
 import time
 import unittest
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call
 
-from amcrest_downloader.api import AmcrestAuthError
+from amcrest_downloader.api import AmcrestAuthError, Cancelled
 from amcrest_downloader.downloader import RecordingDownloader
 from amcrest_downloader.models import Recording
 
@@ -37,7 +38,7 @@ class TestRecordingDownloader(unittest.TestCase):
             file_path=Path("/mnt/sd/test2.mp4"),
         )
 
-        def mock_download(recording, output_path):
+        def mock_download(recording, output_path, cancel):
             output_path.write_text("fake video content")
 
         self.mock_client.download_recording.side_effect = mock_download
@@ -67,7 +68,7 @@ class TestRecordingDownloader(unittest.TestCase):
 
         created_files = []
 
-        def mock_download(recording, output_path):
+        def mock_download(recording, output_path, cancel):
             created_files.append((recording, output_path))
             output_path.write_text("data")
 
@@ -80,8 +81,12 @@ class TestRecordingDownloader(unittest.TestCase):
         self.assertIn("recording_0000_", early_call.name)
         self.assertIn("recording_0001_", late_call.name)
 
-    @patch("time.sleep")
-    def test_download_retry_with_backoff(self, mock_sleep):
+    def _backoff_event(self):
+        cancel = MagicMock(spec=threading.Event)
+        cancel.wait.return_value = False
+        return cancel
+
+    def test_download_retry_with_backoff(self):
         rec = Recording(
             start_time=datetime(2026, 1, 16, 8, 0, 0),
             end_time=datetime(2026, 1, 16, 8, 15, 0),
@@ -90,7 +95,7 @@ class TestRecordingDownloader(unittest.TestCase):
 
         attempts = 0
 
-        def mock_download(recording, output_path):
+        def mock_download(recording, output_path, cancel):
             nonlocal attempts
             attempts += 1
             if attempts < 3:
@@ -99,14 +104,14 @@ class TestRecordingDownloader(unittest.TestCase):
 
         self.mock_client.download_recording.side_effect = mock_download
         dest = self.temp_dir / "out.mp4"
-        self.downloader._download_with_retry(rec, dest)
+        cancel = self._backoff_event()
+        self.downloader._download_with_retry(rec, dest, cancel)
 
         self.assertEqual(dest.read_text(), "success")
         self.assertEqual(attempts, 3)
-        self.assertEqual(mock_sleep.call_count, 2)
+        self.assertEqual(cancel.wait.call_args_list, [call(1.0), call(2.0)])
 
-    @patch("time.sleep")
-    def test_download_auth_error_not_retried(self, mock_sleep):
+    def test_download_auth_error_not_retried(self):
         rec = Recording(
             start_time=datetime(2026, 1, 16, 8, 0, 0),
             end_time=datetime(2026, 1, 16, 8, 15, 0),
@@ -114,9 +119,10 @@ class TestRecordingDownloader(unittest.TestCase):
         )
         self.mock_client.download_recording.side_effect = AmcrestAuthError("Unauthorized")
         dest = self.temp_dir / "out.mp4"
+        cancel = self._backoff_event()
         with self.assertRaises(AmcrestAuthError):
-            self.downloader._download_with_retry(rec, dest)
-        mock_sleep.assert_not_called()
+            self.downloader._download_with_retry(rec, dest, cancel)
+        cancel.wait.assert_not_called()
         self.assertEqual(self.mock_client.download_recording.call_count, 1)
 
     def _recordings(self, count):
@@ -132,7 +138,7 @@ class TestRecordingDownloader(unittest.TestCase):
     def _slow_after_first(self, first):
         calls = []
 
-        def download(recording, output_path):
+        def download(recording, output_path, cancel):
             calls.append(recording)
             if len(calls) == 1:
                 first()
@@ -162,14 +168,48 @@ class TestRecordingDownloader(unittest.TestCase):
             downloader.download_all(self._recordings(6), self.temp_dir, interrupt)
         self.assertLessEqual(len(calls), 2)
 
-    @patch("time.sleep")
-    def test_download_all_logs_final_failure_once(self, mock_sleep):
+    def test_download_all_stops_pending_tasks_when_cancelled(self):
+        cancel = threading.Event()
+
+        def cancel_download():
+            cancel.set()
+            raise Cancelled
+
+        calls = self._slow_after_first(cancel_download)
+        downloader = RecordingDownloader(self.mock_client, max_concurrent=1)
+        with self.assertRaises(Cancelled):
+            downloader.download_all(self._recordings(6), self.temp_dir, cancel=cancel)
+        self.assertLessEqual(len(calls), 2)
+
+    def test_download_all_sets_cancel_event_on_keyboard_interrupt(self):
+        cancel = threading.Event()
+
+        def interrupt(completed, total):
+            raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.downloader.download_all(self._recordings(1), self.temp_dir, interrupt, cancel)
+        self.assertTrue(cancel.is_set())
+
+    def test_cancel_during_backoff_stops_retries(self):
+        cancel = threading.Event()
+        cancel.set()
+        self.mock_client.download_recording.side_effect = RuntimeError("Network glitch")
+
+        with self.assertRaises(Cancelled):
+            self.downloader._download_with_retry(
+                self._recordings(1)[0], self.temp_dir / "out.mp4", cancel
+            )
+        self.assertEqual(self.mock_client.download_recording.call_count, 1)
+
+    def test_download_all_logs_final_failure_once(self):
         logging.disable(logging.NOTSET)
         self.addCleanup(logging.disable, logging.CRITICAL)
         self.mock_client.download_recording.side_effect = RuntimeError("Network glitch")
+        downloader = RecordingDownloader(self.mock_client, backoff_base=0)
 
         with self.assertLogs("amcrest_downloader", level="WARNING") as logs:
-            self.assertEqual(self.downloader.download_all(self._recordings(1), self.temp_dir), [])
+            self.assertEqual(downloader.download_all(self._recordings(1), self.temp_dir), [])
 
         errors = [r for r in logs.records if r.levelno >= logging.ERROR]
         self.assertEqual(len(errors), 1)
