@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QStyle,
     QVBoxLayout,
     QWidget,
@@ -16,6 +17,20 @@ from amcrest_downloader.gui.message import Message
 # About the widest message after a successful download, so its file name is never broken.
 # The trailing character covers the text cursor.
 SAMPLE_MESSAGE = "Saved merged_00000000_000000_2.mp4.x"
+
+
+def button_spacing(style: QStyle) -> int:
+    # The macOS style leaves the generic metric unset (-1) and spaces by control type.
+    button = QSizePolicy.ControlType.PushButton
+    generic = style.pixelMetric(QStyle.PixelMetric.PM_LayoutHorizontalSpacing)
+    return (
+        generic if generic >= 0 else style.layoutSpacing(button, button, Qt.Orientation.Horizontal)
+    )
+
+
+def align_by_edges(button: QPushButton) -> None:
+    """The macOS style insets buttons per layout, so ones in nested layouts would not line up."""
+    button.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
 
 
 class Status(QWidget):
@@ -44,14 +59,14 @@ class Status(QWidget):
         row.addWidget(self.icon, alignment=Qt.AlignmentFlag.AlignTop)
         row.addWidget(self.message, stretch=1)
         for button in (self.cancel_button, self.retry_button, self.open_button):
+            align_by_edges(button)
             row.addWidget(button, alignment=Qt.AlignmentFlag.AlignBottom)
         return row
 
     def one_line_width(self) -> int:
         """The width that shows the icon, the sample message, and one button."""
-        spacing = self.style().pixelMetric(QStyle.PixelMetric.PM_LayoutHorizontalSpacing)
         icon, button = self.icon.sizeHint().width(), self.open_button.sizeHint().width()
-        return icon + self.message.minimumWidth() + button + 2 * spacing
+        return icon + self.message.minimumWidth() + button + 2 * button_spacing(self.style())
 
     def clear(self) -> None:
         self.message.clear()

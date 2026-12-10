@@ -20,6 +20,7 @@ from amcrest_downloader.units import format_count, format_size
 COLUMNS = ("Start", "End", "Duration", "Size")
 NUMERIC_COLUMNS = ("Duration", "Size")
 NUMERIC_ALIGNMENT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+TEXT_ALIGNMENT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 # A recording whose cells are about as wide as any, for sizing the columns.
 SAMPLE = Recording(
     start_time=datetime(2000, 12, 20, 20, 0, 0),
@@ -46,8 +47,7 @@ def _cells(recording: Recording) -> tuple[str, str, str, str]:
 
 def _item(column: str, text: str) -> QTableWidgetItem:
     item = QTableWidgetItem(text)
-    if column in NUMERIC_COLUMNS:
-        item.setTextAlignment(NUMERIC_ALIGNMENT)
+    item.setTextAlignment(NUMERIC_ALIGNMENT if column in NUMERIC_COLUMNS else TEXT_ALIGNMENT)
     return item
 
 

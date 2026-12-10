@@ -8,14 +8,13 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSpacerItem,
-    QStyle,
     QVBoxLayout,
     QWidget,
 )
 
 from amcrest_downloader.gui.form import Form, Request
 from amcrest_downloader.gui.results import Results
-from amcrest_downloader.gui.status import Status
+from amcrest_downloader.gui.status import Status, align_by_edges, button_spacing
 from amcrest_downloader.gui.worker import Worker
 
 START_HINT = "Enter the camera details and time range, then select Find recordings."
@@ -76,12 +75,13 @@ class Window(QMainWindow):
 
     def _status_row_reserve(self) -> QSpacerItem:
         """Widen the default size so that showing the status does not resize the window."""
-        spacing = self.style().pixelMetric(QStyle.PixelMetric.PM_LayoutHorizontalSpacing)
-        width = self.status.one_line_width() + spacing + self.download_button.sizeHint().width()
+        button = self.download_button.sizeHint().width()
+        width = self.status.one_line_width() + button_spacing(self.style()) + button
         return QSpacerItem(width, 0, QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
     def _status_row(self) -> QHBoxLayout:
         self.download_button = QPushButton("Download and merge")
+        align_by_edges(self.download_button)
 
         row = QHBoxLayout()
         row.addWidget(self.status, stretch=1)
