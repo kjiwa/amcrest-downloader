@@ -24,7 +24,9 @@ if HAS_QT:
         QDate,
         QDateTime,
         QEvent,
+        QPoint,
         QSettings,
+        QSize,
         QStandardPaths,
         QTime,
         QTimeZone,
@@ -162,7 +164,7 @@ class WindowTestCase(unittest.TestCase):
 @unittest.skipUnless(HAS_QT, "PySide6 is not installed")
 class WidgetTests(unittest.TestCase):
     def test_widgets_do_not_shadow_qt_methods(self):
-        intended = {"closeEvent", "staticMetaObject"}
+        intended = {"closeEvent", "sizeHint", "staticMetaObject"}
         for widget in (Form, Results, Status, Window):
             with self.subTest(widget.__name__):
                 own = {name for name in vars(widget) if not name.startswith("__")}
@@ -295,6 +297,83 @@ class FormTests(WindowTestCase):
 
 
 @unittest.skipUnless(HAS_QT, "PySide6 is not installed")
+class LayoutTests(WindowTestCase):
+    def test_opens_wide_enough_for_the_results(self):
+        self._fill_form()
+        self._find()
+        _application.processEvents()
+
+        table = self.window.results.table
+        self.assertFalse(table.horizontalScrollBar().isVisible())
+        for column in range(table.columnCount()):
+            with self.subTest(column=column):
+                self.assertGreaterEqual(table.columnWidth(column), table.sizeHintForColumn(column))
+
+    def test_extra_width_goes_to_the_results(self):
+        self._fill_form()
+        self._find()
+        _application.processEvents()
+        form, table = self.window.form, self.window.results.table
+        form_width, table_width = form.width(), table.width()
+
+        self.window.resize(2560, self.window.height())
+        _application.processEvents()
+
+        self.assertEqual(form.width(), form_width)
+        self.assertGreater(table.width(), table_width)
+
+    def test_field_columns_align_across_groups(self):
+        _application.processEvents()
+        form = self.window.form
+        positions = [
+            field.mapTo(self.window, QPoint(0, 0)).x()
+            for field in (form.host, form.start, form.folder)
+        ]
+        self.assertEqual(positions, positions[:1] * 3)
+
+    def test_window_geometry_is_remembered(self):
+        _application.processEvents()
+        size = self.window.size() + QSize(20, 10)
+        self.window.resize(size)
+        _application.processEvents()
+        self.window.close()
+
+        self.assertEqual(self._window().size(), size)
+
+    def test_empty_state_is_shown_in_the_results_area(self):
+        results = self.window.results
+        self.assertEqual(results.empty_label.text(), START_HINT)
+        self.assertTrue(results.empty_label.isVisible())
+        self.assertFalse(results.table.isVisible())
+        self.assertTrue(self.window.status.isHidden())
+
+        self.client.find_recordings.return_value = []
+        self._fill_form()
+        self._find()
+
+        self.assertTrue(results.empty_label.isVisible())
+        self.assertTrue(results.empty_label.text().startswith("No recordings between"))
+
+    def test_download_becomes_the_default_after_a_search(self):
+        find, download = self.window.find_button, self.window.download_button
+        self.assertEqual((find.isDefault(), download.isDefault()), (True, False))
+        self._fill_form()
+        self._find()
+        self.assertEqual((find.isDefault(), download.isDefault()), (False, True))
+        self.window.form.host.setText("other.local")
+        self.assertEqual((find.isDefault(), download.isDefault()), (True, False))
+
+    def test_focus_starts_at_the_first_empty_field(self):
+        self.assertIs(self.window.focusWidget(), self.window.form.host)
+        self.window.form.host.setText("camera.local")
+        self.window.form.username.setText("admin")
+        self.window.close()
+
+        window = self._window()
+        self.assertIs(window.focusWidget(), window.form.password)
+
+
+@unittest.skipUnless(HAS_QT, "PySide6 is not installed")
 class FlowTests(WindowTestCase):
     def test_search_fills_the_table(self):
         self._fill_form()
@@ -315,9 +394,10 @@ class FlowTests(WindowTestCase):
         self._fill_form()
         self._find()
         self.assertEqual(
-            self._message(),
+            self.window.results.empty_label.text(),
             "No recordings between 2026-01-16 08:00:00 and 2026-01-16 09:00:00.",
         )
+        self.assertTrue(self.window.status.isHidden())
         self.assertFalse(self.window.download_button.isEnabled())
 
     def test_download_saves_and_opens_the_folder(self):
@@ -429,9 +509,11 @@ class FlowTests(WindowTestCase):
         self.assertEqual(
             self.window.results.caption.text(), "Total for 1 recording: 0:00:30, 1.0 MB"
         )
-        self.assertIn("Merging 1 segment into merged_20260116_080000.mp4...", busy)
+        self.assertIn("Merging 1 segment into merged_20260116_080000.mp4…", busy)
 
     def test_a_long_unspaced_error_wraps_without_widening_the_window(self):
+        self.window.status.error("short")
+        _application.processEvents()
         width = self.window.minimumSizeHint().width()
         error = "http://" + "x" * 293
         self.window.status.error(error)
@@ -470,7 +552,7 @@ class FlowTests(WindowTestCase):
         self._wait_until(lambda: self._message().startswith("Searching"))
         cancel = self.window.status.cancel_button
         cancel.click()
-        self.assertEqual(self._message(), "Cancelling...")
+        self.assertEqual(self._message(), "Cancelling…")
         self.assertFalse(cancel.isEnabled())
 
         release.set()
@@ -511,7 +593,8 @@ class FlowTests(WindowTestCase):
         self.assertEqual(self.window.results.table.rowCount(), 0)
         self.assertEqual(self.window.results.caption.text(), "")
         self.assertFalse(self.window.download_button.isEnabled())
-        self.assertEqual(self._message(), START_HINT)
+        self.assertEqual(self.window.results.empty_label.text(), START_HINT)
+        self.assertTrue(self.window.status.isHidden())
 
 
 if __name__ == "__main__":

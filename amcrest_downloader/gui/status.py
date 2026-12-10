@@ -24,9 +24,9 @@ class Status(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(self._message_row())
         layout.addWidget(self.progress_bar)
-        layout.addLayout(self._button_row())
+        layout.addLayout(self._message_row())
+        self.hide()
 
     def _message_row(self) -> QHBoxLayout:
         self.icon = QLabel()
@@ -38,31 +38,24 @@ class Status(QWidget):
         row = QHBoxLayout()
         row.addWidget(self.icon, alignment=Qt.AlignmentFlag.AlignTop)
         row.addWidget(self.message, stretch=1)
-        return row
-
-    def _button_row(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.addStretch()
         for button in (self.cancel_button, self.retry_button, self.open_button):
-            row.addWidget(button)
+            row.addWidget(button, alignment=Qt.AlignmentFlag.AlignBottom)
         return row
 
-    def hint(self, text: str) -> None:
-        self._show(text)
+    def clear(self) -> None:
+        self.message.clear()
+        self.hide()
 
     def busy(self, text: str) -> None:
         self._show(text, buttons=(self.cancel_button,), progress=(0, 0))
 
     def cancelling(self) -> None:
-        self._show("Cancelling...", buttons=(self.cancel_button,), progress=(0, 0))
+        self._show("Cancelling…", buttons=(self.cancel_button,), progress=(0, 0))
         self.cancel_button.setEnabled(False)
 
     def downloading(self, done: int, total: int) -> None:
         text = f"Downloading segment {min(done + 1, total)} of {total}"
         self._show(text, buttons=(self.cancel_button,), progress=(done, total))
-
-    def empty(self, start: str, end: str) -> None:
-        self._show(f"No recordings between {start} and {end}.")
 
     def error(self, text: str) -> None:
         self._show(text, buttons=(self.retry_button,), warning=True)
@@ -104,3 +97,4 @@ class Status(QWidget):
         self.cancel_button.setEnabled(True)
         for button in (self.cancel_button, self.retry_button, self.open_button):
             button.setVisible(button in buttons)
+        self.show()

@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, time
 from pathlib import Path
 
-from PySide6.QtCore import QDateTime, QSettings, QStandardPaths, QTimeZone, Signal
+from PySide6.QtCore import QDateTime, QSettings, QSize, QStandardPaths, QTimeZone, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QSpinBox,
+    QStyle,
+    QStyleOptionFrame,
     QVBoxLayout,
     QWidget,
 )
@@ -45,6 +47,29 @@ def _group(title: str) -> tuple[QGroupBox, QFormLayout]:
     return box, layout
 
 
+def _align_labels(layouts: list[QFormLayout]) -> None:
+    """Give every layout the same label column, so their fields line up."""
+    items = (
+        layout.itemAt(row, QFormLayout.ItemRole.LabelRole)
+        for layout in layouts
+        for row in range(layout.rowCount())
+    )
+    labels = [item.widget() for item in items if item is not None]
+    widest = max(label.sizeHint().width() for label in labels)
+    for label in labels:
+        label.setMinimumWidth(widest)
+
+
+def _fit_placeholder(edit: QLineEdit) -> None:
+    # The extra character covers the line edit's inner margin.
+    text_width = edit.fontMetrics().horizontalAdvance(edit.placeholderText() + "x")
+    option = QStyleOptionFrame()
+    edit.initStyleOption(option)
+    content = QSize(text_width, edit.fontMetrics().height())
+    size = edit.style().sizeFromContents(QStyle.ContentsType.CT_LineEdit, option, content, edit)
+    edit.setMinimumWidth(size.width())
+
+
 def _date_time_edit(value: datetime) -> QDateTimeEdit:
     edit = QDateTimeEdit()
     # The values are camera wall-clock time, so the computer's DST gap must not shift them.
@@ -62,15 +87,17 @@ class Form(QWidget):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self._camera_group())
-        layout.addWidget(self._time_group())
-        layout.addWidget(self._output_group())
+        groups = (self._camera_group(), self._time_group(), self._output_group())
+        for group in groups:
+            layout.addWidget(group)
+        _align_labels([group.layout() for group in groups])
         self._connect_search_inputs()
         self.update_output_caption()
 
     def _camera_group(self) -> QGroupBox:
         self.host = QLineEdit()
         self.host.setPlaceholderText("192.168.1.108 or camera.local:8443")
+        _fit_placeholder(self.host)
         self.username = QLineEdit()
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
@@ -105,9 +132,9 @@ class Form(QWidget):
         self.end = _date_time_edit(now)
 
         box, layout = _group("Time range")
-        layout.addRow(QLabel("Camera local time"))
         layout.addRow("Start", self.start)
         layout.addRow("End", self.end)
+        layout.addRow("", QLabel("Camera local time"))
         return box
 
     def _output_group(self) -> QGroupBox:
@@ -122,7 +149,7 @@ class Form(QWidget):
         layout.addRow("Folder", self._folder_row())
         layout.addRow("Format", self.output_format)
         layout.addRow("", self.keep_files)
-        layout.addRow(self.output_caption)
+        layout.addRow("", self.output_caption)
         for signal in (
             self.start.dateTimeChanged,
             self.folder.textChanged,
@@ -133,9 +160,11 @@ class Form(QWidget):
 
     def _folder_row(self) -> QHBoxLayout:
         downloads = QStandardPaths.StandardLocation.DownloadLocation
-        self.folder = QLineEdit(QStandardPaths.writableLocation(downloads))
+        self.folder = QLineEdit()
         self.folder.setReadOnly(True)
-        choose = QPushButton("Choose...")
+        self.folder.textChanged.connect(self.folder.setToolTip)
+        self.folder.setText(QStandardPaths.writableLocation(downloads))
+        choose = QPushButton("Choose…")
         choose.clicked.connect(self._choose_folder)
 
         row = QHBoxLayout()
@@ -182,17 +211,27 @@ class Form(QWidget):
             keep_files=self.keep_files.isChecked(),
         )
 
+    def focus_first_empty(self) -> None:
+        missing = self._first_empty_field()
+        if missing:
+            _, field = missing
+            field.setFocus()
+
     def _require_fields(self) -> None:
+        missing = self._first_empty_field()
+        if missing:
+            label, field = missing
+            field.setFocus()
+            raise ValueError(f"{label} is required.")
+
+    def _first_empty_field(self) -> tuple[str, QLineEdit] | None:
         required = (
             ("Host", self.host),
             ("Username", self.username),
             ("Password", self.password),
             ("Folder", self.folder),
         )
-        for label, field in required:
-            if not field.text().strip():
-                field.setFocus()
-                raise ValueError(f"{label} is required.")
+        return next(((label, f) for label, f in required if not f.text().strip()), None)
 
     def load(self, settings: QSettings) -> None:
         for key, (_, write, kind) in self._persisted_fields().items():
