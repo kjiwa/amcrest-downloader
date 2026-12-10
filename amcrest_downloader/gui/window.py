@@ -56,6 +56,7 @@ class Window(QMainWindow):
 
     def _search_pane(self) -> QWidget:
         self.find_button = QPushButton("Find recordings")
+        align_by_edges(self.find_button)
 
         pane = QWidget()
         pane.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
