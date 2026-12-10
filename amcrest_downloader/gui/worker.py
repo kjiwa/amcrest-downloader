@@ -10,6 +10,7 @@ from amcrest_downloader.api import AmcrestClient, Cancelled
 from amcrest_downloader.downloader import RecordingDownloader
 from amcrest_downloader.gui.form import Request
 from amcrest_downloader.models import Recording
+from amcrest_downloader.units import format_count
 
 _logger = logging.getLogger(__name__)
 
@@ -112,7 +113,8 @@ class _SignalReporter:
         self._worker.downloaded.emit(count, total)
 
     def merging(self, count: int, output_file: Path) -> None:
-        self._worker.merging.emit(f"Merging {count} segments into {output_file.name}...")
+        segments = format_count(count, "segment")
+        self._worker.merging.emit(f"Merging {segments} into {output_file.name}...")
 
     def finished(self, output_file: Path) -> None:
         self._worker.finished.emit(str(output_file))

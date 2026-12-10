@@ -8,3 +8,7 @@ def format_size(size_bytes: int) -> str:
         size /= 1024.0
         unit_idx += 1
     return f"{size:.1f} {units[unit_idx]}"
+
+
+def format_count(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"

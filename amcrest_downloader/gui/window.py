@@ -25,6 +25,7 @@ class Window(QMainWindow):
         self._request: Request | None = None
         self._last_action = self._find
         self._folder: Path | None = None
+        self._kept_segments: Path | None = None
         self._warning = ""
 
         self._build_layout()
@@ -121,6 +122,7 @@ class Window(QMainWindow):
     def _start(self, request: Request) -> None:
         self._request = request
         self._warning = ""
+        self._kept_segments = None
         self._worker.reset()
         self._set_running(True)
 
@@ -151,7 +153,7 @@ class Window(QMainWindow):
         self._recordings = recordings
         self._set_running(False)
         if recordings:
-            self.results.show(recordings)
+            self.results.populate(recordings)
             self.status.hint(FOUND_HINT)
         else:
             self.status.empty(*self._request.time_range.to_amcrest_format())
@@ -176,17 +178,21 @@ class Window(QMainWindow):
         self.status.saved(path, self._warning)
 
     def _on_merge_failed(self, work_dir: str) -> None:
-        self._folder = Path(work_dir)
+        self._kept_segments = self._folder = Path(work_dir)
         self._set_running(False)
-        self.status.merge_failed(self._folder)
+        self.status.merge_failed(self._kept_segments)
 
+    # A merge that raises emits merge_failed first, then failed or cancelled.
     def _on_failed(self, message: str) -> None:
         self._set_running(False)
-        self.status.error(message)
+        if self._kept_segments:
+            self.status.merge_failed(self._kept_segments, message)
+        else:
+            self.status.error(message)
 
     def _on_cancelled(self) -> None:
         self._set_running(False)
-        self.status.cancelled()
+        self.status.cancelled(self._kept_segments)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.form.save(self._settings)

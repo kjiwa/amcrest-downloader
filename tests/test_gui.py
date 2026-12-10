@@ -22,6 +22,9 @@ if HAS_QT:
     from PySide6.QtCore import QDateTime, QEvent, QSettings
     from PySide6.QtWidgets import QApplication
 
+    from amcrest_downloader.gui.form import Form
+    from amcrest_downloader.gui.results import Results
+    from amcrest_downloader.gui.status import Status
     from amcrest_downloader.gui.window import Window
 
 _application = None
@@ -134,6 +137,17 @@ class WindowTestCase(unittest.TestCase):
         self._fill_form()
         self._find()
         self.window.download_button.click()
+
+
+@unittest.skipUnless(HAS_QT, "PySide6 is not installed")
+class WidgetTests(unittest.TestCase):
+    def test_widgets_do_not_shadow_qt_methods(self):
+        intended = {"closeEvent", "staticMetaObject"}
+        for widget in (Form, Results, Status, Window):
+            with self.subTest(widget.__name__):
+                own = {name for name in vars(widget) if not name.startswith("__")}
+                inherited = {name for name in own if hasattr(widget.__base__, name)}
+                self.assertEqual(inherited - intended, set())
 
 
 @unittest.skipUnless(HAS_QT, "PySide6 is not installed")
@@ -286,6 +300,68 @@ class FlowTests(WindowTestCase):
         self.window.status.open_button.click()
         url = self.desktop.openUrl.call_args.args[0]
         self.assertEqual(Path(url.toLocalFile()), segments)
+
+    def _assert_open_folder_opens_the_segments(self):
+        self.assertFalse(self.window.status.open_button.isHidden())
+        self.window.status.open_button.click()
+        url = self.desktop.openUrl.call_args.args[0]
+        self.assertEqual(Path(url.toLocalFile()), self.temp_dir / ".amcrest_download")
+
+    def test_merge_error_keeps_the_segments_directory_visible(self):
+        self.merger.merge.side_effect = OSError("No space left on device")
+        self._find_and_download()
+        segments = self.temp_dir / ".amcrest_download"
+        self._wait_for_message(
+            f"Merge failed. Segments kept in {segments}. No space left on device"
+        )
+        self._assert_open_folder_opens_the_segments()
+        self.assertFalse(self.window.status.retry_button.isHidden())
+
+    def test_cancelled_merge_keeps_the_segments_directory_visible(self):
+        self.merger.merge.side_effect = Cancelled("Merge cancelled")
+        self._find_and_download()
+        segments = self.temp_dir / ".amcrest_download"
+        self._wait_for_message(f"Cancelled. Segments kept in {segments}.")
+        self._assert_open_folder_opens_the_segments()
+
+    def test_a_kept_segments_directory_is_forgotten_by_the_next_action(self):
+        self.merger.merge.return_value = False
+        self._find_and_download()
+        self._wait_until(lambda: self._message().startswith("Merge failed."))
+        self.client.find_recordings.side_effect = AmcrestAuthError("Authentication failed")
+        self._find()
+        self.assertEqual(self._message(), "Authentication failed")
+        self.assertTrue(self.window.status.open_button.isHidden())
+
+    def test_one_recording_is_singular(self):
+        self.client.find_recordings.return_value = [_recording(0)]
+        busy = []
+        show_busy = self.window.status.busy
+
+        def record(text):
+            show_busy(text)
+            busy.append(text)
+
+        self.window.status.busy = record
+        self._find_and_download()
+        self._wait_for_message("Saved merged_20260116_080000.mp4.")
+
+        self.assertEqual(
+            self.window.results.caption.text(), "Total for 1 recording: 0:00:30, 1.0 MB"
+        )
+        self.assertIn("Merging 1 segment into merged_20260116_080000.mp4...", busy)
+
+    def test_a_long_unspaced_error_wraps_without_widening_the_window(self):
+        width = self.window.minimumSizeHint().width()
+        error = "http://" + "x" * 293
+        self.window.status.error(error)
+        _application.processEvents()
+
+        self.assertEqual(self.window.minimumSizeHint().width(), width)
+        self.assertEqual(self._message(), error)
+        message = self.window.status.message
+        self.assertLessEqual(message.width(), self.window.width())
+        self.assertGreater(message.height(), 2 * message.fontMetrics().height())
 
     def test_cancel(self):
         def hang(recording, output_path, cancel):

@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from amcrest_downloader.gui.message import Message
+
 
 class Status(QWidget):
     def __init__(self, parent: QWidget | None = None):
@@ -31,14 +33,7 @@ class Status(QWidget):
         warning = self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning)
         size = self.style().pixelMetric(QStyle.PixelMetric.PM_SmallIconSize)
         self.icon.setPixmap(warning.pixmap(size, size))
-        self.message = QLabel()
-        self.message.setWordWrap(True)
-        # Error text comes from the camera and the network stack, so it is never markup.
-        self.message.setTextFormat(Qt.TextFormat.PlainText)
-        self.message.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-            | Qt.TextInteractionFlag.TextSelectableByKeyboard
-        )
+        self.message = Message()
 
         row = QHBoxLayout()
         row.addWidget(self.icon, alignment=Qt.AlignmentFlag.AlignTop)
@@ -72,15 +67,18 @@ class Status(QWidget):
         text = f"Saved {path.name}. {warning}".strip()
         self._show(text, buttons=(self.open_button,))
 
-    def merge_failed(self, directory: Path) -> None:
+    def merge_failed(self, directory: Path, error: str = "") -> None:
         self._show(
-            f"Merge failed. Segments kept in {directory}.",
+            f"Merge failed. Segments kept in {directory}. {error}".strip(),
             buttons=(self.retry_button, self.open_button),
             warning=True,
         )
 
-    def cancelled(self) -> None:
-        self._show("Cancelled.")
+    def cancelled(self, segments: Path | None = None) -> None:
+        if segments is None:
+            self._show("Cancelled.")
+        else:
+            self._show(f"Cancelled. Segments kept in {segments}.", buttons=(self.open_button,))
 
     def _show(
         self,
@@ -91,7 +89,8 @@ class Status(QWidget):
         progress: tuple[int, int] | None = None,
     ) -> None:
         """A progress total of 0 shows a busy bar."""
-        self.message.setText(text)
+        # Error text comes from the camera and the network stack, so it is never markup.
+        self.message.setPlainText(text)
         self.icon.setVisible(warning)
         self.progress_bar.setVisible(progress is not None)
         if progress is not None:

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from amcrest_downloader.models import Recording
-from amcrest_downloader.units import format_size
+from amcrest_downloader.units import format_count, format_size
 
 COLUMNS = ("Start", "End", "Duration", "Size")
 
@@ -31,7 +31,7 @@ def _cells(recording: Recording) -> tuple[str, str, str, str]:
 def _total(recordings: list[Recording]) -> str:
     duration = _format_duration(sum(r.duration_seconds for r in recordings))
     size = format_size(sum(r.file_size for r in recordings))
-    return f"Total for {len(recordings)} recordings: {duration}, {size}"
+    return f"Total for {format_count(len(recordings), 'recording')}: {duration}, {size}"
 
 
 class Results(QWidget):
@@ -50,7 +50,7 @@ class Results(QWidget):
         layout.addWidget(self.table)
         layout.addWidget(self.caption)
 
-    def show(self, recordings: list[Recording]) -> None:
+    def populate(self, recordings: list[Recording]) -> None:
         self.table.setRowCount(len(recordings))
         for row, recording in enumerate(recordings):
             for column, text in enumerate(_cells(recording)):
