@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, time
 from pathlib import Path
 
-from PySide6.QtCore import QDateTime, QSettings, QSize, QStandardPaths, QTimeZone, Signal
+from PySide6.QtCore import QDateTime, QSettings, QSize, QStandardPaths, Qt, QTimeZone, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -50,14 +50,16 @@ def _group(title: str) -> tuple[QGroupBox, QFormLayout]:
 def _align_labels(layouts: list[QFormLayout]) -> None:
     """Give every layout the same label column, so their fields line up."""
     items = (
-        layout.itemAt(row, QFormLayout.ItemRole.LabelRole)
+        (layout, layout.itemAt(row, QFormLayout.ItemRole.LabelRole))
         for layout in layouts
         for row in range(layout.rowCount())
     )
-    labels = [item.widget() for item in items if item is not None]
-    widest = max(label.sizeHint().width() for label in labels)
-    for label in labels:
+    labels = [(layout, item.widget()) for layout, item in items if item is not None]
+    widest = max(label.sizeHint().width() for _, label in labels)
+    for layout, label in labels:
         label.setMinimumWidth(widest)
+        # A widened label keeps its own alignment, not the layout's.
+        label.setAlignment(layout.labelAlignment() | Qt.AlignmentFlag.AlignVCenter)
 
 
 def _fit_placeholder(edit: QLineEdit) -> None:

@@ -74,10 +74,10 @@ class Window(QMainWindow):
         return layout
 
     def _status_row_reserve(self) -> QSpacerItem:
-        """Widen the default size so that showing the status does not resize the window."""
+        """Hold the status row's width, so that showing the status does not resize the window."""
         button = self.download_button.sizeHint().width()
         width = self.status.one_line_width() + button_spacing(self.style()) + button
-        return QSpacerItem(width, 0, QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        return QSpacerItem(width, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
 
     def _status_row(self) -> QHBoxLayout:
         self.download_button = QPushButton("Download and merge")
@@ -122,11 +122,15 @@ class Window(QMainWindow):
         self.download_button.clicked.connect(self._download)
         # QPushButton.setDefault only reacts to Return inside a QDialog.
         for field in (self.form.host, self.form.username, self.form.password):
-            field.returnPressed.connect(self.find_button.click)
+            field.returnPressed.connect(self._press_default)
         self.form.search_inputs_changed.connect(self._on_search_inputs_changed)
         self.status.cancel_button.clicked.connect(self._cancel)
         self.status.retry_button.clicked.connect(self._retry)
         self.status.open_button.clicked.connect(self._open_folder)
+
+    def _press_default(self) -> None:
+        default = self.download_button.isDefault()
+        (self.download_button if default else self.find_button).click()
 
     def _find(self) -> None:
         self._last_action = self._find

@@ -54,7 +54,7 @@ def _wait_for(state: str, reached: Callable[[], bool], window: Window) -> None:
     deadline = time.monotonic() + TIMEOUT_SECONDS
     while not reached():
         if time.monotonic() > deadline:
-            message = window.status.message.text()
+            message = window.status.message.text().replace("\u2026", "...")
             raise SystemExit(f"Timed out waiting for {state}. Status: {message}")
         QApplication.processEvents()
         time.sleep(0.01)

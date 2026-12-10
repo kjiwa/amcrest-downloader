@@ -28,10 +28,11 @@ if HAS_QT:
         QSettings,
         QSize,
         QStandardPaths,
+        Qt,
         QTime,
         QTimeZone,
     )
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QFormLayout
 
     from amcrest_downloader.gui.form import Form
     from amcrest_downloader.gui.results import Results
@@ -333,8 +334,10 @@ class LayoutTests(WindowTestCase):
 
     def test_window_geometry_is_remembered(self):
         _application.processEvents()
-        # Restoring clamps to the screen, and the offscreen one is only 800 wide.
-        size = self.window.minimumSizeHint() + QSize(20, 10)
+        # Restoring clamps to the screen, and the offscreen one is narrower than the window,
+        # so only the height can differ from what a fresh window would pick.
+        size = self.window.minimumSizeHint() + QSize(0, 10)
+        self.assertNotEqual(size, self.window.size())
         self.window.resize(size)
         _application.processEvents()
         self.window.close()
@@ -378,6 +381,38 @@ class LayoutTests(WindowTestCase):
         message = self.window.status.message
         bottom = message.mapTo(self.window, QPoint(0, message.height())).y()
         self.assertLessEqual(bottom, self.window.height())
+
+    def test_a_status_does_not_widen_a_window_at_its_minimum_width(self):
+        _application.processEvents()
+        self.window.resize(self.window.minimumSizeHint())
+        _application.processEvents()
+        width = self.window.width()
+
+        self.window.status.busy("Searching")
+        _application.processEvents()
+
+        self.assertEqual(self.window.width(), width)
+
+    def test_form_labels_follow_the_styles_alignment(self):
+        # The macOS style right-aligns form labels; the offscreen one does not.
+        right = Qt.AlignmentFlag.AlignRight
+        with patch.object(QFormLayout, "labelAlignment", return_value=right):
+            form = Form()
+
+        for layout in form.findChildren(QFormLayout):
+            for row in range(layout.rowCount()):
+                item = layout.itemAt(row, QFormLayout.ItemRole.LabelRole)
+                if item is not None:
+                    label = item.widget()
+                    with self.subTest(label.text()):
+                        self.assertTrue(label.alignment() & right)
+
+    def test_return_activates_the_default_button(self):
+        self._fill_form()
+        self._find()
+        self.window.form.password.returnPressed.emit()
+
+        self._wait_for_message("Saved merged_20260116_080000.mp4.")
 
     def test_swapping_the_status_buttons_does_not_widen_the_window(self):
         self.window.status.merge_failed(self.temp_dir)
