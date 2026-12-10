@@ -10,9 +10,31 @@ Download and merge video recordings from Amcrest and Dahua IP cameras.
 - Concurrent downloads with automatic retry
 - Merging into one file without re-encoding video, with FFmpeg built in
 - List mode (`--list-only`) to preview matches without downloading
-- Optional [desktop app](#app) to search, download, and merge without a terminal
+- A [desktop app](#app) to search, download, and merge without a terminal
 
 ## Installation
+
+### Desktop app
+
+Download an installer from the
+[latest release](https://github.com/kjiwa/amcrest-downloader/releases/latest). It needs
+neither Python nor FFmpeg.
+
+| System | File | First launch |
+| --- | --- | --- |
+| macOS 14 or later, Apple silicon | `.dmg` | Open the app, then in System Settings, Privacy & Security, select Open Anyway |
+| Windows, 64-bit Intel or AMD | `.msi` | In the SmartScreen dialog, select More info, then Run anyway |
+
+The first launch takes that extra step because the installers are not signed.
+
+On Linux and Intel Macs, install the `gui` extra with Python 3.12 or later:
+
+```bash
+pipx install 'amcrest-downloader[gui]'
+amcrest-downloader-gui
+```
+
+### Command line
 
 ```bash
 pipx install amcrest-downloader
@@ -21,13 +43,6 @@ uv tool install amcrest-downloader
 ```
 
 Requires Python 3.12 or later.
-
-The [desktop app](#app) needs the `gui` extra:
-
-```bash
-pipx install 'amcrest-downloader[gui]'
-amcrest-downloader-gui
-```
 
 ## App
 
@@ -160,3 +175,9 @@ amcrest-downloader \
 ## Development
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE). The installers also bundle the GPL video encoders x264 and x265, so each
+installer is distributed under GPLv3; see the
+[third-party notices](packaging/amcrest_downloader_gui/THIRD_PARTY_NOTICES.txt).

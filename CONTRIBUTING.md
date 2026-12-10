@@ -32,6 +32,26 @@ uv run --extra gui python scripts/screenshot_gui.py
 Writes `assets/gui.png` from the desktop app against the mock camera. Needs `ffmpeg`.
 Retake it when the window changes.
 
+## Installers
+
+```sh
+uv run --python 3.15 --only-group package briefcase package --adhoc-sign
+```
+
+Writes the installer for the current system, macOS or Windows, to `dist/`. CI builds both
+on every pull request, and each release attaches them.
+
+The installers pin PyAV in `[tool.briefcase]` because
+`packaging/amcrest_downloader_gui/THIRD_PARTY_NOTICES.txt` names the sources of the FFmpeg
+build inside it. To upgrade PyAV, change the pin, the dependency floor, and the notices
+together.
+
+```sh
+uv run --extra gui python scripts/render_icon.py
+```
+
+Redraws the app icon. Needs macOS.
+
 ## Releasing
 
 ```sh
@@ -53,4 +73,4 @@ prints each mutating command instead of running it.
 
 The release event triggers `publish.yml`, which re-runs `gh cut check`
 (the tag, its title, and the `CHANGELOG.md` heading must all agree) before building
-and publishing to PyPI.
+and publishing to PyPI. It also builds the installers and attaches them to the release.
