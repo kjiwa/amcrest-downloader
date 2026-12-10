@@ -4,13 +4,15 @@
 
 ```sh
 uv run python -m unittest discover
+uv run --extra gui python -m unittest discover
 uv run --only-group dev ruff check
 uv run --only-group dev ruff format --check
 uv run sh tests/e2e.sh
 ```
 
 The unit tests run `shellcheck` on every tracked `.sh` file and skip that check when it is
-not installed. The end-to-end test runs against a mock camera and needs `ffmpeg`.
+not installed. The desktop app tests run only with `--extra gui`. The end-to-end test runs
+against a mock camera and needs `ffmpeg`.
 
 A defect found in review is fixed with a test for its class, not only its instance.
 
@@ -22,6 +24,13 @@ uv run sh scripts/record_demo.sh
 
 Records `assets/demo.gif` against the mock camera. Needs `vhs` and `ffmpeg`. Re-record it
 when CLI output changes.
+
+```sh
+uv run --extra gui python scripts/screenshot_gui.py
+```
+
+Writes `assets/gui.png` from the desktop app against the mock camera. Needs `ffmpeg`.
+Retake it when the window changes.
 
 ## Releasing
 

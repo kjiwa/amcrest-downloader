@@ -2,6 +2,11 @@
 
 ## 0.4.0
 
+Added:
+
+- A desktop app, `amcrest-downloader-gui`, to search, download, and merge recordings.
+  Install it with the `gui` extra: `pipx install 'amcrest-downloader[gui]'`.
+
 Changed:
 
 - FFmpeg no longer needs to be installed. Segments are merged with the FFmpeg libraries
@@ -9,6 +14,9 @@ Changed:
 - Python 3.12 or later is required.
 - G.711 audio is now re-encoded to AAC in `mkv` and `ts` output, as it already was in
   `mp4`. `avi` and `mov` output keep it as is.
+
+Fixed: segments kept after a failed merge are no longer deleted by a later run into the
+same folder. That run uses `.amcrest_download_2` instead.
 
 ## 0.3.1
 

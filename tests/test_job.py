@@ -133,6 +133,49 @@ class TestDownloadAndMerge(unittest.TestCase):
         self.assertTrue(self._run(keep_files=True))
         self.assertEqual(len(list(self.work_dir.iterdir())), 2)
 
+    def test_a_run_never_touches_segments_an_earlier_run_left(self):
+        def succeed():
+            self._run()
+
+        def download_nothing():
+            self.failing = {"test0.mp4", "test1.mp4"}
+            self._run()
+
+        def cancel():
+            self.client.download_recording.side_effect = Cancelled("Download cancelled")
+            with self.assertRaises(Cancelled):
+                self._run()
+
+        def fail_to_merge():
+            self.merger.merge.return_value = False
+            self._run()
+
+        for later_run in (succeed, download_nothing, cancel, fail_to_merge):
+            with self.subTest(later_run.__name__):
+                shutil.rmtree(self.work_dir, ignore_errors=True)
+                self.work_dir.mkdir()
+                segment = self.work_dir / "0000_test0.mp4"
+                segment.write_text("earlier")
+                (self.work_dir / "extra.mp4").write_text("earlier")
+                self.failing = set()
+                self.client.download_recording.side_effect = self._download
+                self.merger.merge.return_value = True
+
+                later_run()
+
+                self.assertEqual(
+                    {path.name: path.read_text() for path in self.work_dir.iterdir()},
+                    {segment.name: "earlier", "extra.mp4": "earlier"},
+                )
+
+    def test_merge_failure_names_the_directory_this_run_used(self):
+        self.work_dir.mkdir()
+        self.merger.merge.return_value = False
+        self._run(count=1)
+        used = self.temp_dir / ".amcrest_download_2"
+        self.assertEqual(self.reporter.events[-1], ("merge_failed", used))
+        self.assertEqual(len(list(used.iterdir())), 1)
+
     def test_cancel_mid_download_removes_work_dir(self):
         cancel = threading.Event()
 
@@ -147,6 +190,30 @@ class TestDownloadAndMerge(unittest.TestCase):
         self.assertEqual(self.reporter.events, [("downloading", 2)])
         self.merger.merge.assert_not_called()
         self.assertFalse(self.work_dir.exists())
+
+
+class TestUnusedPath(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.temp_dir, ignore_errors=True)
+
+    def test_a_free_path_is_returned_unchanged(self):
+        path = self.temp_dir / "merged.mp4"
+        self.assertEqual(job.unused_path(path), path)
+
+    def test_the_number_goes_before_a_file_extension(self):
+        for name in ("merged.mp4", "merged_2.mp4"):
+            (self.temp_dir / name).touch()
+        self.assertEqual(
+            job.unused_path(self.temp_dir / "merged.mp4"), self.temp_dir / "merged_3.mp4"
+        )
+
+    def test_a_dot_directory_is_numbered_at_the_end(self):
+        (self.temp_dir / ".amcrest_download").mkdir()
+        self.assertEqual(
+            job.unused_path(self.temp_dir / ".amcrest_download"),
+            self.temp_dir / ".amcrest_download_2",
+        )
 
 
 if __name__ == "__main__":

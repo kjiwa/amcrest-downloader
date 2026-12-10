@@ -10,6 +10,7 @@ Download and merge video recordings from Amcrest and Dahua IP cameras.
 - Concurrent downloads with automatic retry
 - Merging into one file without re-encoding video, with FFmpeg built in
 - List mode (`--list-only`) to preview matches without downloading
+- Optional [desktop app](#app) to search, download, and merge without a terminal
 
 ## Installation
 
@@ -20,6 +21,21 @@ uv tool install amcrest-downloader
 ```
 
 Requires Python 3.12 or later.
+
+The [desktop app](#app) needs the `gui` extra:
+
+```bash
+pipx install 'amcrest-downloader[gui]'
+amcrest-downloader-gui
+```
+
+## App
+
+![Desktop app](assets/gui.png)
+
+Enter the camera details and a time range, select Find recordings, then Download and
+merge. Times are the camera's local time. The password is not saved, and neither is the
+time range; the other fields are remembered.
 
 ## Usage
 
@@ -131,7 +147,7 @@ amcrest-downloader \
 
 ## Notes
 
-- Segments are downloaded to `.amcrest_download` in `--output-dir`, which is removed when the run ends. It is kept with `--keep-files`, or if the merge does not finish.
+- Segments are downloaded to `.amcrest_download` in `--output-dir`, which is removed when the run ends. It is kept with `--keep-files`, or if the merge does not finish. A later run leaves a kept directory alone and uses `.amcrest_download_2`, and so on.
 - Segments are merged in chronological order. Gaps in recording coverage appear as time jumps.
 - Only video files (`.mp4`, `.dav`, `.mkv`, `.avi`, `.asf`, `.264`) are downloaded; snapshots are skipped.
 - Amcrest cameras often record G.711 audio (`pcm_alaw`/`pcm_mulaw`), which `mkv`, `mp4`, and `ts` output cannot take as is. The merge re-encodes that audio to AAC and still copies the video.

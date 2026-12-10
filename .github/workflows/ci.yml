@@ -20,6 +20,8 @@ jobs:
         python-version: ['3.12', '3.15']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    env:
+      QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,10 +31,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck libegl1 libxkbcommon0
       - if: runner.os == 'macOS'
         run: brew install shellcheck
-      - run: pip install -e .
+      - run: pip install -e '.[gui]'
       - run: python3 -m unittest discover
       - run: uv run --only-group dev ruff check
       - run: uv run --only-group dev ruff format --check

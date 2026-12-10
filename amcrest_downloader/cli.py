@@ -8,8 +8,10 @@ from pathlib import Path
 
 from amcrest_downloader import job
 from amcrest_downloader.api import AmcrestClient
+from amcrest_downloader.downloader import RecordingDownloader
 from amcrest_downloader.merger import VideoMerger
 from amcrest_downloader.models import Recording, TimeRange
+from amcrest_downloader.units import format_size
 
 
 def _version() -> str:
@@ -50,18 +52,6 @@ def _int_in_range(low: int, high: int | None = None):
         return number
 
     return parse
-
-
-def _format_size(size_bytes: int) -> str:
-    if size_bytes <= 0:
-        return "0 B"
-    units = ["B", "KB", "MB", "GB", "TB"]
-    size = float(size_bytes)
-    unit_idx = 0
-    while size >= 1024.0 and unit_idx < len(units) - 1:
-        size /= 1024.0
-        unit_idx += 1
-    return f"{size:.1f} {units[unit_idx]}"
 
 
 def _with_video_extension(output_file: Path, default_format: str) -> tuple[Path, str]:
@@ -130,7 +120,7 @@ class ConsoleReporter:
 
         for idx, rec in enumerate(recordings, 1):
             dur = f"{int(rec.duration_seconds)}s"
-            size = _format_size(rec.file_size)
+            size = format_size(rec.file_size)
             print(
                 f"{idx:<4} {rec.start_time!s:<20} {rec.end_time!s:<20} "
                 f"{dur:<10} {size:<10} {rec.file_path}"
@@ -139,7 +129,7 @@ class ConsoleReporter:
         print(divider)
         print(
             f"Total: {len(recordings)} files | Duration: {int(total_duration)}s | "
-            f"Size: {_format_size(total_size)}\n"
+            f"Size: {format_size(total_size)}\n"
         )
 
 
@@ -243,8 +233,8 @@ class CLI:
         parser.add_argument(
             "--max-concurrent",
             type=_int_in_range(1),
-            default=4,
-            help="Maximum concurrent downloads (default: 4)",
+            default=RecordingDownloader.DEFAULT_MAX_CONCURRENT,
+            help="Maximum concurrent downloads (default: %(default)s)",
         )
         parser.add_argument(
             "--list-only",
