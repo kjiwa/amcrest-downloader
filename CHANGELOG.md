@@ -2,6 +2,11 @@
 
 ## 0.4.0
 
+Added:
+
+- A desktop app, `amcrest-downloader-gui`, to search, download, and merge recordings.
+  Install it with the `gui` extra: `pipx install 'amcrest-downloader[gui]'`.
+
 Changed:
 
 - FFmpeg no longer needs to be installed. Segments are merged with the FFmpeg libraries

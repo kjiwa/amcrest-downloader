@@ -10,6 +10,7 @@ Download and merge video recordings from Amcrest and Dahua IP cameras.
 - Concurrent downloads with automatic retry
 - Merging into one file without re-encoding video, with FFmpeg built in
 - List mode (`--list-only`) to preview matches without downloading
+- Optional [desktop app](#app) to search, download, and merge without a terminal
 
 ## Installation
 
@@ -20,6 +21,21 @@ uv tool install amcrest-downloader
 ```
 
 Requires Python 3.12 or later.
+
+The [desktop app](#app) needs the `gui` extra:
+
+```bash
+pipx install 'amcrest-downloader[gui]'
+amcrest-downloader-gui
+```
+
+## App
+
+![Desktop app](assets/gui.png)
+
+Enter the camera details and a time range, select Find recordings, then Download and
+merge. Times are the camera's local time. The password is not saved, and neither is the
+time range; the other fields are remembered.
 
 ## Usage
 
