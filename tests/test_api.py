@@ -1,6 +1,6 @@
 import threading
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -393,7 +393,7 @@ class TestUtcOffset(unittest.TestCase):
         self.client = AmcrestClient("192.168.1.100", "admin", "password")
 
     def _utc_offset(self, skew):
-        camera_now = datetime.now(timezone.utc).replace(tzinfo=None) + skew
+        camera_now = datetime.now(UTC).replace(tzinfo=None) + skew
         with patch.object(AmcrestClient, "current_time", return_value=camera_now):
             return self.client.utc_offset()
 

@@ -1,7 +1,7 @@
 import logging
 import re
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -128,7 +128,7 @@ class AmcrestClient:
     def utc_offset(self) -> timedelta:
         """Offset of the camera clock from UTC, to the nearest 15 minutes."""
         camera_now = self.current_time()
-        utc_now = datetime.now(timezone.utc).replace(tzinfo=None)
+        utc_now = datetime.now(UTC).replace(tzinfo=None)
         quarter_hours = round((camera_now - utc_now).total_seconds() / 900)
         return timedelta(minutes=15 * quarter_hours)
 

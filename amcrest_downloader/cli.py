@@ -287,8 +287,6 @@ class CLI:
 
     def _execute(self, args: argparse.Namespace) -> int:
         self._logger.info("Starting Amcrest recording downloader")
-        if not args.list_only:
-            VideoMerger.require_ffmpeg()
 
         time_range = self._parse_time_range(args.start, args.end)
         target = None if args.list_only else self._output_target(args, time_range)

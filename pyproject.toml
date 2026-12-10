@@ -3,7 +3,7 @@ name = "amcrest-downloader"
 version = "0.3.1"
 description = "Download and merge video recordings from Amcrest and Dahua IP cameras."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 keywords = ["amcrest", "dahua", "camera", "cli", "ffmpeg", "video", "download"]
@@ -11,16 +11,16 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
     "Intended Audience :: End Users/Desktop",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Multimedia :: Video",
     "Topic :: Utilities",
 ]
 dependencies = [
     "requests>=2.31.0",
+    "av>=19.0.2",
 ]
 
 [project.urls]
@@ -43,7 +43,7 @@ include = ["amcrest_downloader*"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "C901"]

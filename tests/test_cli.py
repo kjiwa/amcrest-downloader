@@ -24,13 +24,8 @@ class TestCLI(unittest.TestCase):
         self._stderr_patch = patch("sys.stderr", new_callable=io.StringIO)
         self.mock_stdout = self._stdout_patch.start()
         self.mock_stderr = self._stderr_patch.start()
-        self._which_patch = patch(
-            "amcrest_downloader.merger.shutil.which", return_value="/usr/bin/ffmpeg"
-        )
-        self._which_patch.start()
 
     def tearDown(self):
-        self._which_patch.stop()
         self._stdout_patch.stop()
         self._stderr_patch.stop()
         logging.getLogger().handlers = []
@@ -570,25 +565,6 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(self.cli.run(self._base_args()), 0)
         mock_client.utc_offset.assert_not_called()
 
-    @patch("amcrest_downloader.cli.AmcrestClient")
-    def test_missing_ffmpeg_fails_before_searching(self, mock_client_cls):
-        with patch("amcrest_downloader.merger.shutil.which", return_value=None):
-            self.assertEqual(self.cli.run(self._base_args()), 1)
-        self.assertIn(
-            "Error: ffmpeg not found. Please install ffmpeg.", self.mock_stderr.getvalue()
-        )
-        mock_client_cls.assert_not_called()
-
-    @patch("amcrest_downloader.cli.AmcrestClient")
-    def test_missing_ffmpeg_allowed_for_list_only(self, mock_client_cls):
-        mock_client = MagicMock()
-        mock_client.__enter__.return_value = mock_client
-        mock_client.find_recordings.return_value = [self._rec()]
-        mock_client_cls.return_value = mock_client
-
-        with patch("amcrest_downloader.merger.shutil.which", return_value=None):
-            self.assertEqual(self.cli.run(self._base_args("--list-only")), 0)
-
     def _run_with_failing_download(self, download_all, *extra):
         with (
             patch("amcrest_downloader.cli.AmcrestClient") as mock_client_cls,
@@ -737,7 +713,6 @@ class TestOutputFileErrors(unittest.TestCase):
         stderr = io.StringIO()
         with (
             patch.dict(os.environ, {}, clear=True),
-            patch("shutil.which", return_value="/usr/bin/ffmpeg"),
             patch("getpass.getpass") as prompt,
             patch("sys.stderr", stderr),
         ):
