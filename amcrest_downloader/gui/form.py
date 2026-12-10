@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, time
 from pathlib import Path
 
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from amcrest_downloader import job
+from amcrest_downloader.gui.cameras import Camera, CameraPicker
 from amcrest_downloader.merger import VideoMerger
 from amcrest_downloader.models import TimeRange
 
@@ -85,8 +86,9 @@ def _date_time_edit(value: datetime) -> QDateTimeEdit:
 class Form(QWidget):
     search_inputs_changed = Signal()
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, settings: QSettings, parent: QWidget | None = None):
         super().__init__(parent)
+        self._settings = settings
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         groups = (self._camera_group(), self._time_group(), self._output_group())
@@ -111,8 +113,10 @@ class Form(QWidget):
         self._update_verify_ssl()
         self.channel = QSpinBox()
         self.channel.setRange(0, 999)
+        self.picker = self._camera_picker()
 
         box, layout = _group("Camera")
+        layout.addRow("Saved", self.picker)
         layout.addRow("Host", self.host)
         layout.addRow("Username", self.username)
         layout.addRow("Password", self.password)
@@ -120,6 +124,31 @@ class Form(QWidget):
         layout.addRow("", self.verify_ssl)
         layout.addRow("Channel", self.channel)
         return box
+
+    def _camera_picker(self) -> CameraPicker:
+        picker = CameraPicker(self._settings, self.camera)
+        picker.chosen.connect(self._apply_camera)
+        for signal in (
+            self.host.textChanged,
+            self.username.textChanged,
+            self.ssl.toggled,
+            self.verify_ssl.toggled,
+            self.channel.valueChanged,
+        ):
+            signal.connect(lambda: picker.match(self.camera()))
+        return picker
+
+    def camera(self) -> Camera:
+        return Camera(**{key: read() for key, (read, _, _) in self._camera_fields().items()})
+
+    def _apply_camera(self, camera: Camera) -> None:
+        # A password is never sent to a camera it was not typed for.
+        # Only the channel can differ: host, login, and transport security must match.
+        if replace(self.camera(), channel=camera.channel) != camera:
+            self.password.clear()
+        for key, (_, write, _) in self._camera_fields().items():
+            write(getattr(camera, key))
+        self.focus_first_empty()
 
     def _uses_https(self) -> bool:
         host = self.host.text().strip().lower()
@@ -235,23 +264,31 @@ class Form(QWidget):
         )
         return next(((label, f) for label, f in required if not f.text().strip()), None)
 
-    def load(self, settings: QSettings) -> None:
+    def load(self) -> None:
         for key, (_, write, kind) in self._persisted_fields().items():
-            if settings.contains(key):
-                write(settings.value(key, type=kind))
+            if self._settings.contains(key):
+                write(self._settings.value(key, type=kind))
 
-    def save(self, settings: QSettings) -> None:
+    def save(self) -> None:
         for key, (read, _, _) in self._persisted_fields().items():
-            settings.setValue(key, read())
+            self._settings.setValue(key, read())
 
     def _persisted_fields(self) -> dict:
         """Setting key to (getter, setter, type). The password is never stored."""
+        return {**self._camera_fields(), **self._output_fields()}
+
+    def _camera_fields(self) -> dict:
+        """The keys are the fields of Camera."""
         return {
             "host": (self.host.text, self.host.setText, str),
             "username": (self.username.text, self.username.setText, str),
             "ssl": (self.ssl.isChecked, self.ssl.setChecked, bool),
             "verify_ssl": (self.verify_ssl.isChecked, self.verify_ssl.setChecked, bool),
             "channel": (self.channel.value, self.channel.setValue, int),
+        }
+
+    def _output_fields(self) -> dict:
+        return {
             "output_dir": (self.folder.text, self.folder.setText, str),
             "output_format": (
                 self.output_format.currentText,

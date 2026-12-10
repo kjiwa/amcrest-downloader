@@ -4,8 +4,9 @@
 
 Added:
 
-- A desktop app, `amcrest-downloader-gui`, to search, download, and merge recordings.
-  Install it with the `gui` extra: `pipx install 'amcrest-downloader[gui]'`.
+- A desktop app, `amcrest-downloader-gui`, to search, download, and merge recordings,
+  with saved cameras to switch between. Install it with the `gui` extra:
+  `pipx install 'amcrest-downloader[gui]'`.
 
 Changed:
 
