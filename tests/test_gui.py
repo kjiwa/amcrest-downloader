@@ -1,0 +1,327 @@
+import gc
+import importlib.util
+import io
+import os
+import shutil
+import tempfile
+import time
+import unittest
+from contextlib import redirect_stderr
+from datetime import datetime
+from functools import partial
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from amcrest_downloader.api import AmcrestAuthError, Cancelled
+from amcrest_downloader.downloader import RecordingDownloader
+from amcrest_downloader.gui import app
+from amcrest_downloader.models import Recording
+
+HAS_QT = importlib.util.find_spec("PySide6") is not None
+if HAS_QT:
+    from PySide6.QtCore import QDateTime, QEvent, QSettings
+    from PySide6.QtWidgets import QApplication
+
+    from amcrest_downloader.gui.window import Window
+
+_application = None
+
+
+def setUpModule():
+    global _application
+    if HAS_QT:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        _application = QApplication.instance() or QApplication([])
+
+
+def _recording(index: int) -> Recording:
+    return Recording(
+        start_time=datetime(2026, 1, 16, 8, index, 0),
+        end_time=datetime(2026, 1, 16, 8, index, 30),
+        file_path=Path(f"/mnt/sd/test{index}.mp4"),
+        file_size=1024 * 1024,
+    )
+
+
+def _at(hour: int):
+    moment = datetime(2026, 1, 16, hour)
+    return QDateTime(moment.date(), moment.time())
+
+
+def _dispose(window):
+    window.close()
+    window.deleteLater()
+    _application.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    # Otherwise a later worker thread can collect the window and crash shiboken.
+    gc.collect()
+
+
+def _write_segment(recording, output_path, cancel):
+    output_path.write_text("data")
+
+
+class AppTests(unittest.TestCase):
+    def test_missing_extra_is_explained(self):
+        stderr = io.StringIO()
+        with patch("importlib.util.find_spec", return_value=None), redirect_stderr(stderr):
+            self.assertEqual(app.main(), 1)
+        self.assertEqual(
+            stderr.getvalue(),
+            "The desktop app needs the gui extra: pipx install 'amcrest-downloader[gui]'\n",
+        )
+
+
+class WindowTestCase(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.temp_dir, ignore_errors=True)
+        self.settings_file = self.temp_dir / "settings.ini"
+
+        self.client = self._patch("amcrest_downloader.gui.worker.AmcrestClient").return_value
+        self.client.__enter__.return_value = self.client
+        self.client.find_recordings.return_value = [_recording(0), _recording(1)]
+        self.client.download_recording.side_effect = _write_segment
+        self.merger = self._patch("amcrest_downloader.job.VideoMerger").return_value
+        self.merger.merge.return_value = True
+        self._patch(
+            "amcrest_downloader.job.RecordingDownloader",
+            partial(RecordingDownloader, backoff_base=0),
+        )
+        self.desktop = self._patch("amcrest_downloader.gui.window.QDesktopServices")
+
+        self.window = self._window()
+
+    def _patch(self, target, new=None):
+        patcher = patch(target, new if new is not None else MagicMock())
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def _window(self):
+        self.qsettings = QSettings(str(self.settings_file), QSettings.Format.IniFormat)
+        window = Window(self.qsettings)
+        self.addCleanup(_dispose, window)
+        window.show()
+        return window
+
+    def _fill_form(self):
+        form = self.window.form
+        form.host.setText("camera.local")
+        form.username.setText("admin")
+        form.password.setText("hunter2")
+        form.start.setDateTime(_at(8))
+        form.end.setDateTime(_at(9))
+        form.folder.setText(str(self.temp_dir))
+
+    def _wait_until(self, predicate, timeout=5.0):
+        deadline = time.monotonic() + timeout
+        while not predicate():
+            if time.monotonic() > deadline:
+                self.fail(f"Timed out; status: {self._message()!r}")
+            _application.processEvents()
+            time.sleep(0.01)
+
+    def _wait_for_message(self, text):
+        self._wait_until(lambda: self._message() == text)
+
+    def _message(self):
+        return self.window.status.message.text()
+
+    def _find(self):
+        self.window.find_button.click()
+        self._wait_until(self.window.find_button.isEnabled)
+
+    def _find_and_download(self):
+        self._fill_form()
+        self._find()
+        self.window.download_button.click()
+
+
+@unittest.skipUnless(HAS_QT, "PySide6 is not installed")
+class FormTests(WindowTestCase):
+    def test_request_reflects_the_fields(self):
+        self._fill_form()
+        self.window.form.ssl.setChecked(True)
+        self.window.form.channel.setValue(2)
+        request = self.window.form.request()
+        self.assertEqual(
+            (request.host, request.username, request.password),
+            ("camera.local", "admin", "hunter2"),
+        )
+        self.assertEqual((request.ssl, request.verify_ssl, request.channel), (True, True, 2))
+        self.assertEqual(request.time_range.start, datetime(2026, 1, 16, 8, 0))
+        self.assertEqual(request.time_range.end, datetime(2026, 1, 16, 9, 0))
+        self.assertEqual(request.output_dir, self.temp_dir)
+        self.assertEqual((request.output_format, request.keep_files), ("mp4", False))
+
+    def test_each_required_field_is_named_when_empty(self):
+        fields = {
+            "Host": "host",
+            "Username": "username",
+            "Password": "password",
+            "Folder": "folder",
+        }
+        for label, attribute in fields.items():
+            with self.subTest(label):
+                self._fill_form()
+                getattr(self.window.form, attribute).setText("")
+                with self.assertRaisesRegex(ValueError, f"^{label} is required"):
+                    self.window.form.request()
+
+    def test_end_before_start_is_rejected(self):
+        self._fill_form()
+        self.window.form.end.setDateTime(_at(7))
+        self.window.find_button.click()
+        self.assertIn("must be before or equal to end time", self._message())
+        self.client.find_recordings.assert_not_called()
+
+    def test_verify_certificate_needs_https(self):
+        self.assertFalse(self.window.form.verify_ssl.isEnabled())
+        self.window.form.ssl.setChecked(True)
+        self.assertTrue(self.window.form.verify_ssl.isEnabled())
+
+    def test_caption_follows_start_time_and_format(self):
+        self._fill_form()
+        self.window.form.output_format.setCurrentText("mkv")
+        self.assertEqual(
+            self.window.form.output_caption.text(), "Saves as merged_20260116_080000.mkv"
+        )
+
+    def test_settings_round_trip_without_the_password(self):
+        self._fill_form()
+        self.window.form.ssl.setChecked(True)
+        self.window.form.verify_ssl.setChecked(False)
+        self.window.form.channel.setValue(3)
+        self.window.form.output_format.setCurrentText("mkv")
+        self.window.form.keep_files.setChecked(True)
+        self.window.close()
+        self.qsettings.sync()
+
+        self.assertNotIn("hunter2", self.settings_file.read_text())
+        form = self._window().form
+        self.assertEqual(form.host.text(), "camera.local")
+        self.assertEqual(form.username.text(), "admin")
+        self.assertEqual(form.password.text(), "")
+        self.assertTrue(form.ssl.isChecked())
+        self.assertFalse(form.verify_ssl.isChecked())
+        self.assertEqual(form.channel.value(), 3)
+        self.assertEqual(form.folder.text(), str(self.temp_dir))
+        self.assertEqual(form.output_format.currentText(), "mkv")
+        self.assertTrue(form.keep_files.isChecked())
+
+
+@unittest.skipUnless(HAS_QT, "PySide6 is not installed")
+class FlowTests(WindowTestCase):
+    def test_search_fills_the_table(self):
+        self._fill_form()
+        self._find()
+        table = self.window.results.table
+        self.assertEqual(table.rowCount(), 2)
+        self.assertEqual(
+            [table.item(0, column).text() for column in range(4)],
+            ["2026-01-16 08:00:00", "2026-01-16 08:00:30", "0:00:30", "1.0 MB"],
+        )
+        self.assertEqual(
+            self.window.results.caption.text(), "Total for 2 recordings: 0:01:00, 2.0 MB"
+        )
+        self.assertTrue(self.window.download_button.isEnabled())
+
+    def test_empty_search(self):
+        self.client.find_recordings.return_value = []
+        self._fill_form()
+        self._find()
+        self.assertEqual(
+            self._message(),
+            "No recordings between 2026-01-16 08:00:00 and 2026-01-16 09:00:00.",
+        )
+        self.assertFalse(self.window.download_button.isEnabled())
+
+    def test_download_saves_and_opens_the_folder(self):
+        progress = []
+        status = self.window.status
+        show_downloading = status.downloading
+
+        def record(done, total):
+            show_downloading(done, total)
+            progress.append((self._message(), status.progress_bar.value()))
+
+        status.downloading = record
+        self._find_and_download()
+        self._wait_for_message("Saved merged_20260116_080000.mp4.")
+
+        self.assertEqual(
+            progress,
+            [
+                ("Downloading segment 1 of 2", 0),
+                ("Downloading segment 2 of 2", 1),
+                ("Downloading segment 2 of 2", 2),
+            ],
+        )
+        self.assertFalse(status.open_button.isHidden())
+        self.assertTrue(status.cancel_button.isHidden())
+        status.open_button.click()
+        url = self.desktop.openUrl.call_args.args[0]
+        self.assertEqual(Path(url.toLocalFile()), self.temp_dir)
+
+    def test_partial_download_warns(self):
+        def fail_second(recording, output_path, cancel):
+            if recording.file_path.name == "test1.mp4":
+                raise RuntimeError("Network glitch")
+            _write_segment(recording, output_path, cancel)
+
+        self.client.download_recording.side_effect = fail_second
+        self._find_and_download()
+        self._wait_for_message("Saved merged_20260116_080000.mp4. Only 1 of 2 segments downloaded.")
+
+    def test_nothing_downloaded_is_an_error(self):
+        self.client.download_recording.side_effect = RuntimeError("Network glitch")
+        self._find_and_download()
+        self._wait_for_message("No files were downloaded successfully.")
+        self.assertFalse(self.window.status.retry_button.isHidden())
+
+    def test_merge_failure_keeps_segments(self):
+        self.merger.merge.return_value = False
+        self._find_and_download()
+        segments = self.temp_dir / ".amcrest_download"
+        self._wait_for_message(f"Merge failed. Segments kept in {segments}.")
+        self.window.status.open_button.click()
+        url = self.desktop.openUrl.call_args.args[0]
+        self.assertEqual(Path(url.toLocalFile()), segments)
+
+    def test_cancel(self):
+        def hang(recording, output_path, cancel):
+            cancel.wait(5)
+            raise Cancelled("Download cancelled")
+
+        self.client.download_recording.side_effect = hang
+        self._find_and_download()
+        self._wait_until(lambda: self._message() == "Downloading segment 1 of 2")
+        self.assertFalse(self.window.find_button.isEnabled())
+        self.window.status.cancel_button.click()
+        self._wait_for_message("Cancelled.")
+        self.assertTrue(self.window.download_button.isEnabled())
+
+    def test_retry_after_an_error_keeps_the_form(self):
+        self.client.find_recordings.side_effect = [
+            AmcrestAuthError("Authentication failed: invalid username or password"),
+            [_recording(0)],
+        ]
+        self._fill_form()
+        self._find()
+        self.assertEqual(self._message(), "Authentication failed: invalid username or password")
+        self.assertEqual(self.window.form.host.text(), "camera.local")
+        self.assertEqual(self.window.form.password.text(), "hunter2")
+
+        self.window.status.retry_button.click()
+        self._wait_until(lambda: self.window.results.table.rowCount() == 1)
+
+    def test_changing_the_host_clears_results(self):
+        self._fill_form()
+        self._find()
+        self.window.form.host.setText("other.local")
+        self.assertEqual(self.window.results.table.rowCount(), 0)
+        self.assertEqual(self.window.results.caption.text(), "")
+        self.assertFalse(self.window.download_button.isEnabled())
+
+
+if __name__ == "__main__":
+    unittest.main()

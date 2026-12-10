@@ -1,5 +1,5 @@
 """Repo-level invariants: no machine-local path is tracked, shell scripts are valid,
-and console scripts resolve.
+and entry points resolve.
 """
 
 import importlib
@@ -33,12 +33,10 @@ def _shell_scripts() -> list[str]:
     return [str(p.relative_to(ROOT)) for p in _tracked_files("*.sh")]
 
 
-def _console_scripts() -> dict[str, str]:
+def _entry_points() -> dict[str, str]:
     text = (ROOT / "pyproject.toml").read_text()
-    match = re.search(r"^\[project\.scripts\]\n((?:.+\n?)*)", text, re.MULTILINE)
-    if not match:
-        return {}
-    return dict(re.findall(r'^(\S+) = "([^"]+)"', match.group(1), re.MULTILINE))
+    tables = re.findall(r"^\[project\.(?:gui-)?scripts\]\n((?:.+\n?)*)", text, re.MULTILINE)
+    return dict(re.findall(r'^(\S+) = "([^"]+)"', "".join(tables), re.MULTILINE))
 
 
 class NoLocalPathLeaksTests(unittest.TestCase):
@@ -93,11 +91,12 @@ class ShellScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
-class ConsoleScriptTests(unittest.TestCase):
+class EntryPointTests(unittest.TestCase):
     def test_targets_resolve_to_callables(self):
-        scripts = _console_scripts()
-        self.assertTrue(scripts)
-        for name, target in scripts.items():
+        entry_points = _entry_points()
+        self.assertIn("amcrest-downloader", entry_points)
+        self.assertIn("amcrest-downloader-gui", entry_points)
+        for name, target in entry_points.items():
             module, _, attr = target.partition(":")
             self.assertTrue(callable(getattr(importlib.import_module(module), attr)), name)
 
