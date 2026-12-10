@@ -86,7 +86,7 @@ class Window(QMainWindow):
         # QPushButton.setDefault only reacts to Return inside a QDialog.
         for field in (self.form.host, self.form.username, self.form.password):
             field.returnPressed.connect(self.find_button.click)
-        self.form.search_inputs_changed.connect(self._clear_results)
+        self.form.search_inputs_changed.connect(self._on_search_inputs_changed)
         self.status.cancel_button.clicked.connect(self._cancel)
         self.status.retry_button.clicked.connect(self._retry)
         self.status.open_button.clicked.connect(self._open_folder)
@@ -137,8 +137,15 @@ class Window(QMainWindow):
         self.results.clear()
         self.download_button.setEnabled(False)
 
+    def _on_search_inputs_changed(self) -> None:
+        had_recordings = bool(self._recordings)
+        self._clear_results()
+        if had_recordings:
+            self.status.hint(START_HINT)
+
     def _cancel(self) -> None:
         self._worker.cancel()
+        self.status.cancelling()
 
     def _retry(self) -> None:
         self._last_action()
@@ -198,5 +205,7 @@ class Window(QMainWindow):
         self.form.save(self._settings)
         self._worker.cancel()
         self._thread.quit()
+        # The wait lasts until the current camera request returns.
+        self.hide()
         self._thread.wait()
         super().closeEvent(event)

@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QDateTime, QSettings
+from PySide6.QtCore import QDateTime, QSettings, QTimeZone
 from PySide6.QtGui import QImage, QPalette
 from PySide6.QtWidgets import QApplication
 
@@ -37,7 +37,7 @@ def _mock_camera() -> Iterator[int]:
 
 def _date_time(hour: int, minute: int) -> QDateTime:
     moment = datetime(2026, 9, 9, hour, minute)
-    return QDateTime(moment.date(), moment.time())
+    return QDateTime(moment.date(), moment.time(), QTimeZone.utc())
 
 
 def _fill_form(window: Window, port: int) -> None:

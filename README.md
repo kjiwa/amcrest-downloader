@@ -147,7 +147,7 @@ amcrest-downloader \
 
 ## Notes
 
-- Segments are downloaded to `.amcrest_download` in `--output-dir`, which is removed when the run ends. It is kept with `--keep-files`, or if the merge does not finish.
+- Segments are downloaded to `.amcrest_download` in `--output-dir`, which is removed when the run ends. It is kept with `--keep-files`, or if the merge does not finish. A later run leaves a kept directory alone and uses `.amcrest_download_2`, and so on.
 - Segments are merged in chronological order. Gaps in recording coverage appear as time jumps.
 - Only video files (`.mp4`, `.dav`, `.mkv`, `.avi`, `.asf`, `.264`) are downloaded; snapshots are skipped.
 - Amcrest cameras often record G.711 audio (`pcm_alaw`/`pcm_mulaw`), which `mkv`, `mp4`, and `ts` output cannot take as is. The merge re-encodes that audio to AAC and still copies the video.

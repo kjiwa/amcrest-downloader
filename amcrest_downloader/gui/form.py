@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, time
 from pathlib import Path
 
-from PySide6.QtCore import QDateTime, QSettings, QStandardPaths, Signal
+from PySide6.QtCore import QDateTime, QSettings, QStandardPaths, QTimeZone, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -46,7 +46,10 @@ def _group(title: str) -> tuple[QGroupBox, QFormLayout]:
 
 
 def _date_time_edit(value: datetime) -> QDateTimeEdit:
-    edit = QDateTimeEdit(QDateTime(value.date(), value.time()))
+    edit = QDateTimeEdit()
+    # The values are camera wall-clock time, so the computer's DST gap must not shift them.
+    edit.setTimeZone(QTimeZone.utc())
+    edit.setDateTime(QDateTime(value.date(), value.time(), QTimeZone.utc()))
     edit.setCalendarPopup(True)
     edit.setDisplayFormat("yyyy-MM-dd HH:mm")
     return edit
@@ -74,8 +77,9 @@ class Form(QWidget):
         self.ssl = QCheckBox("Use HTTPS")
         self.verify_ssl = QCheckBox("Verify certificate")
         self.verify_ssl.setChecked(True)
-        self.verify_ssl.setEnabled(False)
-        self.ssl.toggled.connect(self.verify_ssl.setEnabled)
+        self.host.textChanged.connect(self._update_verify_ssl)
+        self.ssl.toggled.connect(self._update_verify_ssl)
+        self._update_verify_ssl()
         self.channel = QSpinBox()
         self.channel.setRange(0, 999)
 
@@ -87,6 +91,13 @@ class Form(QWidget):
         layout.addRow("", self.verify_ssl)
         layout.addRow("Channel", self.channel)
         return box
+
+    def _uses_https(self) -> bool:
+        host = self.host.text().strip().lower()
+        return self.ssl.isChecked() or host.startswith("https://")
+
+    def _update_verify_ssl(self) -> None:
+        self.verify_ssl.setEnabled(self._uses_https())
 
     def _time_group(self) -> QGroupBox:
         now = datetime.now().replace(second=0, microsecond=0)
@@ -158,7 +169,7 @@ class Form(QWidget):
             username=self.username.text().strip(),
             password=self.password.text(),
             ssl=self.ssl.isChecked(),
-            verify_ssl=self.verify_ssl.isChecked(),
+            verify_ssl=self.verify_ssl.isChecked() or not self._uses_https(),
             channel=self.channel.value(),
             time_range=TimeRange(self.start.dateTime().toPython(), self.end.dateTime().toPython()),
             output_dir=Path(self.folder.text()),

@@ -53,6 +53,10 @@ class Status(QWidget):
     def busy(self, text: str) -> None:
         self._show(text, buttons=(self.cancel_button,), progress=(0, 0))
 
+    def cancelling(self) -> None:
+        self._show("Cancelling...", buttons=(self.cancel_button,), progress=(0, 0))
+        self.cancel_button.setEnabled(False)
+
     def downloading(self, done: int, total: int) -> None:
         text = f"Downloading segment {min(done + 1, total)} of {total}"
         self._show(text, buttons=(self.cancel_button,), progress=(done, total))
@@ -97,5 +101,6 @@ class Status(QWidget):
             done, total = progress
             self.progress_bar.setRange(0, total)
             self.progress_bar.setValue(done)
+        self.cancel_button.setEnabled(True)
         for button in (self.cancel_button, self.retry_button, self.open_button):
             button.setVisible(button in buttons)

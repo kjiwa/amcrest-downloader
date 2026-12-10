@@ -1,3 +1,4 @@
+import itertools
 import logging
 import shutil
 import threading
@@ -39,6 +40,14 @@ def work_dir(output_dir: Path) -> Path:
     return output_dir / ".amcrest_download"
 
 
+def unused_path(path: Path) -> Path:
+    """Return path, or else its first numbered variant, that does not exist."""
+    if not path.exists():
+        return path
+    numbered = (path.with_stem(f"{path.stem}_{number}") for number in itertools.count(2))
+    return next(candidate for candidate in numbered if not candidate.exists())
+
+
 def cleanup(work_dir: Path, keep_files: bool) -> None:
     if not keep_files:
         _logger.debug(f"Cleaning up work directory: {work_dir}")
@@ -78,7 +87,8 @@ def download_and_merge(
     cancel: threading.Event | None = None,
 ) -> bool:
     """Return True only when every segment downloaded and the merge succeeded."""
-    segments_dir = work_dir(output_dir)
+    # An earlier run's kept segments must survive this run's cleanup.
+    segments_dir = unused_path(work_dir(output_dir))
     removable = True
     try:
         downloaded_files = _download(

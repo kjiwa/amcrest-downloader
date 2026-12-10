@@ -77,7 +77,7 @@ class Worker(QObject):
         job.download_and_merge(
             client,
             recordings,
-            output_file=request.output_dir / name,
+            output_file=job.unused_path(request.output_dir / name),
             output_format=request.output_format,
             output_dir=request.output_dir,
             keep_files=request.keep_files,

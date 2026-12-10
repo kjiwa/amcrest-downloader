@@ -4,6 +4,7 @@ import io
 import os
 import shutil
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stderr
@@ -19,13 +20,21 @@ from amcrest_downloader.models import Recording
 
 HAS_QT = importlib.util.find_spec("PySide6") is not None
 if HAS_QT:
-    from PySide6.QtCore import QDateTime, QEvent, QSettings, QStandardPaths
+    from PySide6.QtCore import (
+        QDate,
+        QDateTime,
+        QEvent,
+        QSettings,
+        QStandardPaths,
+        QTime,
+        QTimeZone,
+    )
     from PySide6.QtWidgets import QApplication
 
     from amcrest_downloader.gui.form import Form
     from amcrest_downloader.gui.results import Results
     from amcrest_downloader.gui.status import Status
-    from amcrest_downloader.gui.window import Window
+    from amcrest_downloader.gui.window import START_HINT, Window
 
 _application = None
 
@@ -48,7 +57,7 @@ def _recording(index: int) -> Recording:
 
 def _at(hour: int):
     moment = datetime(2026, 1, 16, hour)
-    return QDateTime(moment.date(), moment.time())
+    return QDateTime(moment.date(), moment.time(), QTimeZone.utc())
 
 
 def _dispose(window):
@@ -71,6 +80,17 @@ class AppTests(unittest.TestCase):
         self.assertEqual(
             stderr.getvalue(),
             "The desktop app needs the gui extra: pipx install 'amcrest-downloader[gui]'\n",
+        )
+
+    def test_missing_extra_is_explained_without_a_console(self):
+        with (
+            patch("importlib.util.find_spec", return_value=None),
+            patch("sys.stderr", None),
+            patch("ctypes.windll", create=True) as windll,
+        ):
+            self.assertEqual(app.main(), 1)
+        windll.user32.MessageBoxW.assert_called_once_with(
+            None, app.MISSING_EXTRA, "Amcrest Downloader", 0x10
         )
 
 
@@ -196,9 +216,46 @@ class FormTests(WindowTestCase):
         self.client.find_recordings.assert_not_called()
 
     def test_verify_certificate_needs_https(self):
-        self.assertFalse(self.window.form.verify_ssl.isEnabled())
-        self.window.form.ssl.setChecked(True)
-        self.assertTrue(self.window.form.verify_ssl.isEnabled())
+        form = self.window.form
+        for host, ssl, enabled in (
+            ("camera.local", False, False),
+            ("camera.local", True, True),
+            ("https://camera.local", False, True),
+            ("HTTPS://camera.local", False, True),
+            (" https://camera.local", False, True),
+            ("http://camera.local", False, False),
+        ):
+            with self.subTest(host=host, ssl=ssl):
+                form.host.setText(host)
+                form.ssl.setChecked(ssl)
+                self.assertEqual(form.verify_ssl.isEnabled(), enabled)
+
+    def test_a_disabled_verify_certificate_is_not_sent(self):
+        self._fill_form()
+        form = self.window.form
+        form.ssl.setChecked(True)
+        form.verify_ssl.setChecked(False)
+        self.assertFalse(form.request().verify_ssl)
+        form.ssl.setChecked(False)
+        self.assertTrue(form.request().verify_ssl)
+        form.host.setText("https://camera.local")
+        self.assertFalse(form.request().verify_ssl)
+
+    @unittest.skipUnless(hasattr(time, "tzset"), "The time zone cannot be changed")
+    def test_times_in_the_computers_dst_gap_are_kept(self):
+        self.addCleanup(time.tzset)
+        with patch.dict(os.environ, {"TZ": "America/Los_Angeles"}):
+            time.tzset()
+            self._fill_form()
+            form = self.window.form
+            for edit, minute in ((form.start, 15), (form.end, 45)):
+                edit.setDate(QDate(2026, 3, 8))
+                edit.setTime(QTime(2, minute))
+            time_range = form.request().time_range
+        self.assertEqual(
+            (time_range.start, time_range.end),
+            (datetime(2026, 3, 8, 2, 15), datetime(2026, 3, 8, 2, 45)),
+        )
 
     def test_caption_follows_start_time_and_format(self):
         self._fill_form()
@@ -308,6 +365,15 @@ class FlowTests(WindowTestCase):
         url = self.desktop.openUrl.call_args.args[0]
         self.assertEqual(Path(url.toLocalFile()), segments)
 
+    def test_an_earlier_merged_video_is_not_overwritten(self):
+        (self.temp_dir / "merged_20260116_080000.mp4").write_text("earlier")
+        self._find_and_download()
+        self._wait_for_message("Saved merged_20260116_080000_2.mp4.")
+        self.assertEqual(
+            self.merger.merge.call_args.args[1],
+            self.temp_dir / "merged_20260116_080000_2.mp4",
+        )
+
     def _assert_open_folder_opens_the_segments(self):
         self.assertFalse(self.window.status.open_button.isHidden())
         self.window.status.open_button.click()
@@ -383,6 +449,40 @@ class FlowTests(WindowTestCase):
         self._wait_for_message("Cancelled.")
         self.assertTrue(self.window.download_button.isEnabled())
 
+    def test_cancel_during_a_search_is_acknowledged(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def hang(*args):
+            release.wait(5)
+            return [_recording(0)]
+
+        self.client.find_recordings.side_effect = hang
+        self._fill_form()
+        self.window.find_button.click()
+        self._wait_until(lambda: self._message().startswith("Searching"))
+        cancel = self.window.status.cancel_button
+        cancel.click()
+        self.assertEqual(self._message(), "Cancelling...")
+        self.assertFalse(cancel.isEnabled())
+
+        release.set()
+        self._wait_for_message("Cancelled.")
+        self.window.status.busy("")
+        self.assertTrue(cancel.isEnabled())
+
+    def test_closing_hides_the_window_before_waiting_for_the_worker(self):
+        visible = []
+        wait = self.window._thread.wait
+
+        def record():
+            visible.append(self.window.isVisible())
+            return wait()
+
+        self.window._thread.wait = record
+        self.window.close()
+        self.assertEqual(visible, [False])
+
     def test_retry_after_an_error_keeps_the_form(self):
         self.client.find_recordings.side_effect = [
             AmcrestAuthError("Authentication failed: invalid username or password"),
@@ -404,6 +504,7 @@ class FlowTests(WindowTestCase):
         self.assertEqual(self.window.results.table.rowCount(), 0)
         self.assertEqual(self.window.results.caption.text(), "")
         self.assertFalse(self.window.download_button.isEnabled())
+        self.assertEqual(self._message(), START_HINT)
 
 
 if __name__ == "__main__":
