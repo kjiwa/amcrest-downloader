@@ -25,7 +25,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-gui = ["PySide6-Essentials>=6.12"]
+gui = ["PySide6-Essentials>=6.12.1"]
 
 [project.urls]
 Homepage = "https://github.com/kjiwa/amcrest-downloader"
@@ -49,6 +49,9 @@ package = ["briefcase==0.4.8"]
 [tool.setuptools.packages.find]
 include = ["amcrest_downloader*"]
 
+[tool.setuptools.package-data]
+"amcrest_downloader.gui" = ["icon.icns", "icon.ico"]
+
 [tool.briefcase]
 project_name = "Amcrest Downloader"
 bundle = "io.github.kjiwa"
@@ -56,17 +59,90 @@ bundle = "io.github.kjiwa"
 [tool.briefcase.app.amcrest-downloader-gui]
 formal_name = "Amcrest Downloader"
 sources = ["amcrest_downloader", "packaging/amcrest_downloader_gui", "LICENSE"]
-# av is exact because THIRD_PARTY_NOTICES.txt names the source of its FFmpeg build.
-requires = ["PySide6-Essentials>=6.12", "av==19.0.2"]
-icon = "packaging/icon"
+test_sources = ["packaging/tests"]
+# Exact because THIRD_PARTY_NOTICES.txt names what these versions bundle.
+requires = ["PySide6-Essentials==6.12.1", "av==19.0.2"]
+icon = "amcrest_downloader/gui/icon"
 
 [tool.briefcase.app.amcrest-downloader-gui.macOS]
 # PyAV publishes no universal2 wheel, and its arm64 wheel and PySide6 need macOS 14.
 universal_build = false
 min_os_version = "14.0"
+# The app uses only QtCore, QtGui and QtWidgets; QtGui links QtDBus. The classes such as
+# [!CGW] match every Qt module except the kept ones.
+cleanup_paths = [
+    "{app.formal_name}.app/Contents/Resources/app_packages/bin/pyside6-*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/shiboken6/*.pyi",
+    "{app.formal_name}.app/Contents/Resources/app_packages/shiboken6/include",
+    "{app.formal_name}.app/Contents/Resources/app_packages/shiboken6/lib",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/*.app",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/*.pyi",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt[!CGW]*.abi3.so",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/QtCon*.abi3.so",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/libpyside6qml*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/lrelease",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/lupdate",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/qml*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/svgtoqml",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/doc",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/glue",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/include",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/lib",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/scripts",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/typesystems",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/libexec",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/metatypes",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/qml",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/translations",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/Qt[!CDGW]*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtCon*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtDes*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/plugins/[!ips]*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/plugins/iconengines",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/plugins/platforminputcontexts",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/plugins/sqldrivers",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/plugins/platforms/libq[!c]*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/plugins/imageformats/libq[!i]*",
+]
 
 [tool.briefcase.app.amcrest-downloader-gui.macOS.info]
 NSLocalNetworkUsageDescription = "Amcrest Downloader connects to your camera to find and download recordings."
+
+[tool.briefcase.app.amcrest-downloader-gui.windows]
+# The same set as on macOS, except that Qt6Gui does not link Qt6DBus here and Qt6Core uses the
+# system ICU instead of resources/.
+cleanup_paths = [
+    "src/app_packages/bin/pyside6-*",
+    "src/app_packages/shiboken6/*.lib",
+    "src/app_packages/shiboken6/*.pyi",
+    "src/app_packages/shiboken6/include",
+    "src/app_packages/shiboken6/lib",
+    "src/app_packages/PySide6/*.exe",
+    "src/app_packages/PySide6/*.lib",
+    "src/app_packages/PySide6/*.pyi",
+    "src/app_packages/PySide6/Qt[!CGW]*.pyd",
+    "src/app_packages/PySide6/QtCon*.pyd",
+    "src/app_packages/PySide6/Qt6[!CGW]*.dll",
+    "src/app_packages/PySide6/Qt6Con*.dll",
+    "src/app_packages/PySide6/opengl32sw.dll",
+    "src/app_packages/PySide6/pyside6qml*",
+    "src/app_packages/PySide6/doc",
+    "src/app_packages/PySide6/glue",
+    "src/app_packages/PySide6/include",
+    "src/app_packages/PySide6/lib",
+    "src/app_packages/PySide6/metatypes",
+    "src/app_packages/PySide6/qml",
+    "src/app_packages/PySide6/resources",
+    "src/app_packages/PySide6/scripts",
+    "src/app_packages/PySide6/translations",
+    "src/app_packages/PySide6/typesystems",
+    "src/app_packages/PySide6/plugins/[!ips]*",
+    "src/app_packages/PySide6/plugins/iconengines",
+    "src/app_packages/PySide6/plugins/platforminputcontexts",
+    "src/app_packages/PySide6/plugins/sqldrivers",
+    "src/app_packages/PySide6/plugins/platforms/q[!w]*",
+    "src/app_packages/PySide6/plugins/imageformats/q[!i]*",
+]
 
 [tool.ruff]
 line-length = 100

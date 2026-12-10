@@ -32,6 +32,7 @@ if HAS_QT:
         QTime,
         QTimeZone,
     )
+    from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication, QFormLayout, QPushButton, QStyleFactory
 
     from amcrest_downloader.gui.cameras import Camera, CameraPicker, read_cameras
@@ -96,6 +97,12 @@ class AppTests(unittest.TestCase):
         windll.user32.MessageBoxW.assert_called_once_with(
             None, app.MISSING_EXTRA, "Amcrest Downloader", 0x10
         )
+
+    @unittest.skipUnless(HAS_QT, "PySide6 is not installed")
+    def test_window_icon_loads(self):
+        icon = QIcon(str(app.icon_path()))
+        self.assertFalse(icon.isNull())
+        self.assertTrue(icon.availableSizes())
 
 
 class WindowTestCase(unittest.TestCase):

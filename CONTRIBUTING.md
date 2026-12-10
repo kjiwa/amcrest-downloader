@@ -41,8 +41,13 @@ uv run --python 3.15 --only-group package briefcase package --update --adhoc-sig
 Writes the installer for the current system, macOS or Windows, to `dist/`. CI builds both
 on every pull request, and each release attaches them.
 
-To upgrade PyAV, change its pin in `[tool.briefcase]`, the dependency floor, and
-`packaging/amcrest_downloader_gui/THIRD_PARTY_NOTICES.txt` together.
+`uv run --python 3.15 --only-group package briefcase run --test` smoke-tests the built app.
+
+To upgrade PyAV or PySide6, change its pin in `[tool.briefcase]`, the dependency floor, and
+`packaging/amcrest_downloader_gui/THIRD_PARTY_NOTICES.txt` together. The notices list what
+the installers bundle, with license texts copied from upstream at those versions, so a
+Python or Briefcase upgrade changes them too. After a PySide6 upgrade, also check that
+`cleanup_paths` still removes everything but the Qt modules and plugins the app uses.
 
 ```sh
 uv run --extra gui python scripts/render_icon.py

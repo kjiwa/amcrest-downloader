@@ -1,6 +1,7 @@
 import ctypes
 import importlib.util
 import sys
+from pathlib import Path
 
 MISSING_EXTRA = "The desktop app needs the gui extra: pipx install 'amcrest-downloader[gui]'"
 
@@ -10,6 +11,11 @@ def main() -> int:
         _report_missing_extra()
         return 1
     return _run()
+
+
+def icon_path() -> Path:
+    name = "icon.icns" if sys.platform == "darwin" else "icon.ico"
+    return Path(__file__).with_name(name)
 
 
 def _report_missing_extra() -> None:
@@ -23,6 +29,7 @@ def _report_missing_extra() -> None:
 
 def _run() -> int:
     from PySide6.QtCore import QSettings
+    from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
     from amcrest_downloader.gui.window import Window
@@ -30,6 +37,7 @@ def _run() -> int:
     app = QApplication(sys.argv)
     app.setOrganizationName("amcrest-downloader")
     app.setApplicationName("amcrest-downloader")
+    app.setWindowIcon(QIcon(str(icon_path())))
     window = Window(QSettings())
     window.show()
     return app.exec()

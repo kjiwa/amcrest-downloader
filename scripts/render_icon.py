@@ -1,4 +1,4 @@
-"""Write packaging/icon.icns and packaging/icon.ico, the installed app's icon. Needs macOS."""
+"""Write icon.icns and icon.ico, the desktop app's icon, into its package. Needs macOS."""
 
 import os
 import struct
@@ -11,8 +11,9 @@ from PySide6.QtCore import QBuffer, QIODevice, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QLinearGradient, QPainter, QPolygonF
 
 ROOT = Path(__file__).resolve().parent.parent
-ICNS = ROOT / "packaging" / "icon.icns"
-ICO = ROOT / "packaging" / "icon.ico"
+GUI = ROOT / "amcrest_downloader" / "gui"
+ICNS = GUI / "icon.icns"
+ICO = GUI / "icon.ico"
 
 CANVAS = 1024
 TOP = QColor("#3b7cf0")
@@ -104,7 +105,6 @@ def _write_ico() -> None:
 def main() -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     app = QGuiApplication(sys.argv)
-    ICNS.parent.mkdir(exist_ok=True)
     _write_icns()
     _write_ico()
     app.quit()
