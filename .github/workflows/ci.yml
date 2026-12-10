@@ -67,6 +67,9 @@ jobs:
       - run: python -m build
       - run: twine check dist/*
 
+  package:
+    uses: ./.github/workflows/package.yml
+
   privacy:
     uses: kjiwa/.github/.github/workflows/privacy.yml@main
 
