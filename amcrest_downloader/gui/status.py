@@ -78,7 +78,7 @@ class Status(QWidget):
     def merge_failed(self, directory: Path, error: str = "") -> None:
         self._show(
             f"Merge failed. Segments kept in {directory}. {error}".strip(),
-            buttons=(self.retry_button, self.open_button),
+            buttons=(self.open_button,),
             warning=True,
         )
 

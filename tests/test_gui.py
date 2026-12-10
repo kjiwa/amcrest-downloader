@@ -530,6 +530,17 @@ class FlowTests(WindowTestCase):
         url = self.desktop.openUrl.call_args.args[0]
         self.assertEqual(Path(url.toLocalFile()), self.temp_dir / ".amcrest_download")
 
+    def test_a_merge_failure_does_not_widen_the_window(self):
+        self.merger.merge.return_value = False
+        self.window.show()
+        QApplication.processEvents()
+        width = self.window.width()
+        self._find_and_download()
+        self._wait_until(lambda: self._message().startswith("Merge failed."))
+        QApplication.processEvents()
+
+        self.assertEqual(self.window.width(), width)
+
     def test_merge_error_keeps_the_segments_directory_visible(self):
         self.merger.merge.side_effect = OSError("No space left on device")
         self._find_and_download()
@@ -538,7 +549,9 @@ class FlowTests(WindowTestCase):
             f"Merge failed. Segments kept in {segments}. No space left on device"
         )
         self._assert_open_folder_opens_the_segments()
-        self.assertFalse(self.window.status.retry_button.isHidden())
+        # Download and merge is the retry.
+        self.assertTrue(self.window.status.retry_button.isHidden())
+        self.assertTrue(self.window.download_button.isEnabled())
 
     def test_cancelled_merge_keeps_the_segments_directory_visible(self):
         self.merger.merge.side_effect = Cancelled("Merge cancelled")

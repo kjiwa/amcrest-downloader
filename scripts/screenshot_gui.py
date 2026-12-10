@@ -67,8 +67,16 @@ def _download(window: Window) -> None:
     _wait_for("the saved file", lambda: window.status.message.text().startswith("Saved"), window)
 
 
+def _settle(window: Window) -> None:
+    # Hiding the progress bar relays out over more than one pass of the event loop.
+    _wait_for("the status row", lambda: not window.status.progress_bar.isVisible(), window)
+    for _ in range(10):
+        QApplication.processEvents()
+        time.sleep(0.01)
+
+
 def _save_screenshot(window: Window) -> None:
-    QApplication.processEvents()
+    _settle(window)
     image = QImage(window.size(), QImage.Format.Format_RGB32)
     image.fill(window.palette().color(QPalette.ColorRole.Window))
     window.render(image)
