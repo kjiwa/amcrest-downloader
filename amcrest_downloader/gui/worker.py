@@ -95,7 +95,7 @@ class _SignalReporter:
         self._cancel = cancel
 
     def searching(self, channel: int, start: str, end: str) -> None:
-        self._worker.searching.emit(f"Searching channel {channel} between {start} and {end}...")
+        self._worker.searching.emit(f"Searching channel {channel} between {start} and {end}…")
 
     def found(self, recordings: list[Recording]) -> None:
         # A search cannot be interrupted, so a cancel takes effect when it returns.
@@ -114,7 +114,7 @@ class _SignalReporter:
 
     def merging(self, count: int, output_file: Path) -> None:
         segments = format_count(count, "segment")
-        self._worker.merging.emit(f"Merging {segments} into {output_file.name}...")
+        self._worker.merging.emit(f"Merging {segments} into {output_file.name}…")
 
     def finished(self, output_file: Path) -> None:
         self._worker.finished.emit(str(output_file))

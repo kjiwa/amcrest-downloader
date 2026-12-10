@@ -18,7 +18,6 @@ from amcrest_downloader.gui.window import Window
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "assets" / "gui.png"
-WIDTH = 1000
 TIMEOUT_SECONDS = 30
 
 
@@ -55,7 +54,7 @@ def _wait_for(state: str, reached: Callable[[], bool], window: Window) -> None:
     deadline = time.monotonic() + TIMEOUT_SECONDS
     while not reached():
         if time.monotonic() > deadline:
-            message = window.status.message.text()
+            message = window.status.message.text().replace("\u2026", "...")
             raise SystemExit(f"Timed out waiting for {state}. Status: {message}")
         QApplication.processEvents()
         time.sleep(0.01)
@@ -68,8 +67,16 @@ def _download(window: Window) -> None:
     _wait_for("the saved file", lambda: window.status.message.text().startswith("Saved"), window)
 
 
+def _settle(window: Window) -> None:
+    # Hiding the progress bar relays out over more than one pass of the event loop.
+    _wait_for("the status row", lambda: not window.status.progress_bar.isVisible(), window)
+    for _ in range(10):
+        QApplication.processEvents()
+        time.sleep(0.01)
+
+
 def _save_screenshot(window: Window) -> None:
-    QApplication.processEvents()
+    _settle(window)
     image = QImage(window.size(), QImage.Format.Format_RGB32)
     image.fill(window.palette().color(QPalette.ColorRole.Window))
     window.render(image)
@@ -83,7 +90,6 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="amcrest-") as temp_dir, _mock_camera() as port:
         settings = QSettings(str(Path(temp_dir) / "settings.ini"), QSettings.Format.IniFormat)
         window = Window(settings)
-        window.resize(WIDTH, window.sizeHint().height())
         window.show()
         try:
             _fill_form(window, port)

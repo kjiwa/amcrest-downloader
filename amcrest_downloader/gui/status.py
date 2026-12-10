@@ -6,12 +6,31 @@ from PySide6.QtWidgets import (
     QLabel,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QStyle,
     QVBoxLayout,
     QWidget,
 )
 
 from amcrest_downloader.gui.message import Message
+
+# About the widest message after a successful download, so its file name is never broken.
+# The trailing character covers the text cursor.
+SAMPLE_MESSAGE = "Saved merged_00000000_000000_2.mp4.x"
+
+
+def button_spacing(style: QStyle) -> int:
+    # The macOS style leaves the generic metric unset (-1) and spaces by control type.
+    button = QSizePolicy.ControlType.PushButton
+    generic = style.pixelMetric(QStyle.PixelMetric.PM_LayoutHorizontalSpacing)
+    return (
+        generic if generic >= 0 else style.layoutSpacing(button, button, Qt.Orientation.Horizontal)
+    )
+
+
+def align_by_edges(button: QPushButton) -> None:
+    """The macOS style insets buttons per layout, so ones in nested layouts would not line up."""
+    button.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
 
 
 class Status(QWidget):
@@ -24,9 +43,9 @@ class Status(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(self._message_row())
         layout.addWidget(self.progress_bar)
-        layout.addLayout(self._button_row())
+        layout.addLayout(self._message_row())
+        self.hide()
 
     def _message_row(self) -> QHBoxLayout:
         self.icon = QLabel()
@@ -34,35 +53,35 @@ class Status(QWidget):
         size = self.style().pixelMetric(QStyle.PixelMetric.PM_SmallIconSize)
         self.icon.setPixmap(warning.pixmap(size, size))
         self.message = Message()
+        self.message.setMinimumWidth(self.message.fontMetrics().horizontalAdvance(SAMPLE_MESSAGE))
 
         row = QHBoxLayout()
         row.addWidget(self.icon, alignment=Qt.AlignmentFlag.AlignTop)
         row.addWidget(self.message, stretch=1)
-        return row
-
-    def _button_row(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.addStretch()
         for button in (self.cancel_button, self.retry_button, self.open_button):
-            row.addWidget(button)
+            align_by_edges(button)
+            row.addWidget(button, alignment=Qt.AlignmentFlag.AlignBottom)
         return row
 
-    def hint(self, text: str) -> None:
-        self._show(text)
+    def one_line_width(self) -> int:
+        """The width that shows the icon, the sample message, and one button."""
+        icon, button = self.icon.sizeHint().width(), self.open_button.sizeHint().width()
+        return icon + self.message.minimumWidth() + button + 2 * button_spacing(self.style())
+
+    def clear(self) -> None:
+        self.message.clear()
+        self.hide()
 
     def busy(self, text: str) -> None:
         self._show(text, buttons=(self.cancel_button,), progress=(0, 0))
 
     def cancelling(self) -> None:
-        self._show("Cancelling...", buttons=(self.cancel_button,), progress=(0, 0))
+        self._show("Cancelling…", buttons=(self.cancel_button,), progress=(0, 0))
         self.cancel_button.setEnabled(False)
 
     def downloading(self, done: int, total: int) -> None:
         text = f"Downloading segment {min(done + 1, total)} of {total}"
         self._show(text, buttons=(self.cancel_button,), progress=(done, total))
-
-    def empty(self, start: str, end: str) -> None:
-        self._show(f"No recordings between {start} and {end}.")
 
     def error(self, text: str) -> None:
         self._show(text, buttons=(self.retry_button,), warning=True)
@@ -74,7 +93,7 @@ class Status(QWidget):
     def merge_failed(self, directory: Path, error: str = "") -> None:
         self._show(
             f"Merge failed. Segments kept in {directory}. {error}".strip(),
-            buttons=(self.retry_button, self.open_button),
+            buttons=(self.open_button,),
             warning=True,
         )
 
@@ -93,6 +112,7 @@ class Status(QWidget):
         progress: tuple[int, int] | None = None,
     ) -> None:
         """A progress total of 0 shows a busy bar."""
+        self._show_buttons(buttons)
         # Error text comes from the camera and the network stack, so it is never markup.
         self.message.setPlainText(text)
         self.icon.setVisible(warning)
@@ -101,6 +121,11 @@ class Status(QWidget):
             done, total = progress
             self.progress_bar.setRange(0, total)
             self.progress_bar.setValue(done)
+        self.show()
+
+    def _show_buttons(self, buttons: tuple[QPushButton, ...]) -> None:
         self.cancel_button.setEnabled(True)
-        for button in (self.cancel_button, self.retry_button, self.open_button):
+        every = (self.cancel_button, self.retry_button, self.open_button)
+        # Hiding first keeps all three from being visible at once, which widens the window.
+        for button in sorted(every, key=lambda button: button in buttons):
             button.setVisible(button in buttons)

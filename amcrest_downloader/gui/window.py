@@ -1,16 +1,23 @@
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QThread, QUrl, Signal
+from PySide6.QtCore import QSettings, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QCloseEvent, QDesktopServices
-from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QMainWindow,
+    QPushButton,
+    QSizePolicy,
+    QSpacerItem,
+    QVBoxLayout,
+    QWidget,
+)
 
 from amcrest_downloader.gui.form import Form, Request
 from amcrest_downloader.gui.results import Results
-from amcrest_downloader.gui.status import Status
+from amcrest_downloader.gui.status import Status, align_by_edges, button_spacing
 from amcrest_downloader.gui.worker import Worker
 
 START_HINT = "Enter the camera details and time range, then select Find recordings."
-FOUND_HINT = "Select Download and merge to save these recordings."
 
 
 class Window(QMainWindow):
@@ -30,9 +37,11 @@ class Window(QMainWindow):
 
         self._build_layout()
         self.form.load(settings)
+        self.form.focus_first_empty()
+        self._restore_geometry()
         self._start_worker()
         self._connect_actions()
-        self.status.hint(START_HINT)
+        self._clear_results()
 
     def _build_layout(self) -> None:
         self.form = Form()
@@ -40,24 +49,52 @@ class Window(QMainWindow):
         self.status = Status()
 
         central = QWidget()
-        layout = QVBoxLayout(central)
-        layout.addWidget(self.form)
-        layout.addLayout(self._action_row())
-        layout.addWidget(self.results, stretch=1)
-        layout.addWidget(self.status)
+        layout = QHBoxLayout(central)
+        layout.addWidget(self._search_pane())
+        layout.addLayout(self._results_pane(), stretch=1)
         self.setCentralWidget(central)
 
-    def _action_row(self) -> QHBoxLayout:
+    def _search_pane(self) -> QWidget:
         self.find_button = QPushButton("Find recordings")
-        self.find_button.setDefault(True)
+
+        pane = QWidget()
+        pane.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        layout = QVBoxLayout(pane)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.form)
+        layout.addWidget(self.find_button, alignment=Qt.AlignmentFlag.AlignRight)
+        layout.addStretch()
+        return pane
+
+    def _results_pane(self) -> QVBoxLayout:
+        layout = QVBoxLayout()
+        layout.addWidget(self.results, stretch=1)
+        layout.addLayout(self._status_row())
+        layout.addItem(self._status_row_reserve())
+        return layout
+
+    def _status_row_reserve(self) -> QSpacerItem:
+        """Hold the status row's width, so that showing the status does not resize the window."""
+        button = self.download_button.sizeHint().width()
+        width = self.status.one_line_width() + button_spacing(self.style()) + button
+        return QSpacerItem(width, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+
+    def _status_row(self) -> QHBoxLayout:
         self.download_button = QPushButton("Download and merge")
-        self.download_button.setEnabled(False)
+        align_by_edges(self.download_button)
 
         row = QHBoxLayout()
-        row.addStretch()
-        row.addWidget(self.find_button)
-        row.addWidget(self.download_button)
+        row.addWidget(self.status, stretch=1)
+        # The alignment keeps the button at the right while the status is hidden.
+        bottom_right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom
+        row.addWidget(self.download_button, alignment=bottom_right)
         return row
+
+    def _restore_geometry(self) -> None:
+        # Showing an unsized window would cap it at two thirds of the screen.
+        self.resize(self.sizeHint())
+        if self._settings.contains("geometry"):
+            self.restoreGeometry(self._settings.value("geometry"))
 
     def _start_worker(self) -> None:
         self._thread = QThread(self)
@@ -85,11 +122,15 @@ class Window(QMainWindow):
         self.download_button.clicked.connect(self._download)
         # QPushButton.setDefault only reacts to Return inside a QDialog.
         for field in (self.form.host, self.form.username, self.form.password):
-            field.returnPressed.connect(self.find_button.click)
+            field.returnPressed.connect(self._press_default)
         self.form.search_inputs_changed.connect(self._on_search_inputs_changed)
         self.status.cancel_button.clicked.connect(self._cancel)
         self.status.retry_button.clicked.connect(self._retry)
         self.status.open_button.clicked.connect(self._open_folder)
+
+    def _press_default(self) -> None:
+        default = self.download_button.isDefault()
+        (self.download_button if default else self.find_button).click()
 
     def _find(self) -> None:
         self._last_action = self._find
@@ -97,6 +138,7 @@ class Window(QMainWindow):
         if request is None:
             return
         self._clear_results()
+        self.results.placeholder("")
         self._start(request)
         self.status.busy("")
         self.search_requested.emit(request)
@@ -134,14 +176,24 @@ class Window(QMainWindow):
     def _clear_results(self) -> None:
         self._recordings = []
         self._last_action = self._find
-        self.results.clear()
+        self.results.placeholder(START_HINT)
         self.download_button.setEnabled(False)
+        self._set_default(self.find_button)
+
+    def _restore_start_hint(self) -> None:
+        """After a search that ended without a result; a download keeps its recordings."""
+        if not self._recordings:
+            self.results.placeholder(START_HINT)
+
+    def _set_default(self, button: QPushButton) -> None:
+        for candidate in (self.find_button, self.download_button):
+            candidate.setDefault(candidate is button)
 
     def _on_search_inputs_changed(self) -> None:
         had_recordings = bool(self._recordings)
         self._clear_results()
         if had_recordings:
-            self.status.hint(START_HINT)
+            self.status.clear()
 
     def _cancel(self) -> None:
         self._worker.cancel()
@@ -159,11 +211,13 @@ class Window(QMainWindow):
     def _on_found(self, recordings: list) -> None:
         self._recordings = recordings
         self._set_running(False)
+        self.status.clear()
         if recordings:
             self.results.populate(recordings)
-            self.status.hint(FOUND_HINT)
+            self._set_default(self.download_button)
         else:
-            self.status.empty(*self._request.time_range.to_amcrest_format())
+            start, end = self._request.time_range.to_amcrest_format()
+            self.results.placeholder(f"No recordings between {start} and {end}.")
 
     def _on_downloading(self, total: int) -> None:
         self.status.downloading(0, total)
@@ -193,6 +247,7 @@ class Window(QMainWindow):
     # A merge that raises emits merge_failed first, then failed or cancelled.
     def _on_failed(self, message: str) -> None:
         self._set_running(False)
+        self._restore_start_hint()
         if self._kept_segments:
             self.status.merge_failed(self._kept_segments, message)
         else:
@@ -200,10 +255,12 @@ class Window(QMainWindow):
 
     def _on_cancelled(self) -> None:
         self._set_running(False)
+        self._restore_start_hint()
         self.status.cancelled(self._kept_segments)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.form.save(self._settings)
+        self._settings.setValue("geometry", self.saveGeometry())
         self._worker.cancel()
         self._thread.quit()
         # The wait lasts until the current camera request returns.
