@@ -7,6 +7,9 @@ Added:
 - A desktop app, `amcrest-downloader-gui`, to search, download, and merge recordings,
   with saved cameras to switch between. Install it with the `gui` extra:
   `pipx install 'amcrest-downloader[gui]'`.
+- Installers for the desktop app, attached to each release: a `.dmg` for macOS 14 or later
+  on Apple silicon, and a `.msi` for 64-bit Windows. They are not signed, so the first
+  launch needs one extra step; see the README.
 
 Changed:
 

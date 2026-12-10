@@ -32,7 +32,7 @@ if HAS_QT:
         QTime,
         QTimeZone,
     )
-    from PySide6.QtWidgets import QApplication, QFormLayout
+    from PySide6.QtWidgets import QApplication, QFormLayout, QPushButton, QStyleFactory
 
     from amcrest_downloader.gui.cameras import Camera, CameraPicker, read_cameras
     from amcrest_downloader.gui.form import Form
@@ -643,6 +643,29 @@ class LayoutTests(WindowTestCase):
         _application.processEvents()
 
         self.assertEqual(self.window.width(), width)
+
+    def test_no_button_is_clipped_under_the_macos_style(self):
+        # Its buttons paint outside their layout rect, which can cross the parent's edge.
+        if "macOS" not in QStyleFactory.keys():
+            self.skipTest("the macOS style is only available on macOS")
+        self.addCleanup(_application.setStyle, _application.style().name())
+        _application.setStyle("macOS")
+        window = self._window()
+        states = {
+            "idle": window.status.clear,
+            "busy": lambda: window.status.busy(""),
+            "error": lambda: window.status.error("Authentication failed"),
+            "saved": lambda: window.status.saved(self.temp_dir / "merged.mp4", ""),
+        }
+        for name, enter in states.items():
+            enter()
+            _application.processEvents()
+            window.resize(window.minimumSizeHint())
+            _application.processEvents()
+            for button in window.findChildren(QPushButton):
+                if button.isVisible():
+                    with self.subTest(state=name, button=button.text()):
+                        self.assertTrue(button.parentWidget().rect().contains(button.geometry()))
 
     def test_form_labels_follow_the_styles_alignment(self):
         # The macOS style right-aligns form labels; the offscreen one does not.

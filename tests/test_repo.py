@@ -6,6 +6,7 @@ import importlib
 import re
 import shutil
 import subprocess
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -13,6 +14,7 @@ ROOT = Path(__file__).parent.parent
 LEAK_RE = re.compile(r"/(?:Users|home)/([A-Za-z0-9_.-]+)")
 ALLOWED_USER = "user"
 INLINE_PYTHON_RE = re.compile(r"\bpython3? -c\b")
+NOTICES = ROOT / "packaging" / "amcrest_downloader_gui" / "THIRD_PARTY_NOTICES.txt"
 
 
 def _tracked_files(*patterns: str) -> list[Path]:
@@ -33,10 +35,13 @@ def _shell_scripts() -> list[str]:
     return [str(p.relative_to(ROOT)) for p in _tracked_files("*.sh")]
 
 
+def _pyproject() -> dict:
+    return tomllib.loads((ROOT / "pyproject.toml").read_text())
+
+
 def _entry_points() -> dict[str, str]:
-    text = (ROOT / "pyproject.toml").read_text()
-    tables = re.findall(r"^\[project\.(?:gui-)?scripts\]\n((?:.+\n?)*)", text, re.MULTILINE)
-    return dict(re.findall(r'^(\S+) = "([^"]+)"', "".join(tables), re.MULTILINE))
+    project = _pyproject()["project"]
+    return project["scripts"] | project["gui-scripts"]
 
 
 class NoLocalPathLeaksTests(unittest.TestCase):
@@ -99,6 +104,31 @@ class EntryPointTests(unittest.TestCase):
         for name, target in entry_points.items():
             module, _, attr = target.partition(":")
             self.assertTrue(callable(getattr(importlib.import_module(module), attr)), name)
+
+
+class InstallerTests(unittest.TestCase):
+    def setUp(self):
+        pyproject = _pyproject()
+        self.project = pyproject["project"]
+        self.app = pyproject["tool"]["briefcase"]["app"]["amcrest-downloader-gui"]
+        self.requires = self.app["requires"]
+
+    def test_app_requires_what_the_gui_extra_does(self):
+        gui = self.project["optional-dependencies"]["gui"]
+        self.assertLessEqual(set(gui), set(self.requires))
+
+    @unittest.skipUnless(_in_work_tree(), "the sdist has no packaging directory")
+    def test_app_ships_every_license_it_is_distributed_under(self):
+        self.assertIn("LICENSE", self.app["sources"])
+        for name in ("GPL-3.0.txt", "LGPL-3.0.txt"):
+            self.assertTrue((NOTICES.parent / name).is_file(), name)
+
+    @unittest.skipUnless(_in_work_tree(), "the sdist has no packaging directory")
+    def test_notices_name_the_pyav_build_the_app_pins(self):
+        pins = [r.removeprefix("av==") for r in self.requires if r.startswith("av==")]
+        self.assertEqual(len(pins), 1)
+        self.assertIn(f"av>={pins[0]}", self.project["dependencies"])
+        self.assertIn(f"PyAV {pins[0]}", NOTICES.read_text())
 
 
 if __name__ == "__main__":
