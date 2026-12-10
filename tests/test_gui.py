@@ -34,6 +34,7 @@ if HAS_QT:
     )
     from PySide6.QtWidgets import QApplication, QFormLayout
 
+    from amcrest_downloader.gui.cameras import Camera, CameraPicker, read_cameras
     from amcrest_downloader.gui.form import Form
     from amcrest_downloader.gui.results import Results
     from amcrest_downloader.gui.status import Status
@@ -166,7 +167,7 @@ class WindowTestCase(unittest.TestCase):
 class WidgetTests(unittest.TestCase):
     def test_widgets_do_not_shadow_qt_methods(self):
         intended = {"closeEvent", "sizeHint", "staticMetaObject"}
-        for widget in (Form, Results, Status, Window):
+        for widget in (CameraPicker, Form, Results, Status, Window):
             with self.subTest(widget.__name__):
                 own = {name for name in vars(widget) if not name.startswith("__")}
                 inherited = {name for name in own if hasattr(widget.__base__, name)}
@@ -208,7 +209,7 @@ class FormTests(WindowTestCase):
         downloads = QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.DownloadLocation
         )
-        form = Form()
+        form = Form(self.qsettings)
         self.assertEqual(form.folder.text(), downloads)
 
     def test_end_before_start_is_rejected(self):
@@ -295,6 +296,256 @@ class FormTests(WindowTestCase):
         self.assertEqual(form.folder.text(), str(self.temp_dir))
         self.assertEqual(form.output_format.currentText(), "mkv")
         self.assertTrue(form.keep_files.isChecked())
+
+
+@unittest.skipUnless(HAS_QT, "PySide6 is not installed")
+class CameraTests(WindowTestCase):
+    def setUp(self):
+        super().setUp()
+        self.prompt = self._patch("amcrest_downloader.gui.cameras.QInputDialog.getText")
+
+    def _save_camera(self, name):
+        self.prompt.return_value = (name, True)
+        self.window.form.picker.save_button.click()
+
+    def _choose(self, name):
+        combo = self.window.form.picker.combo
+        index = combo.findText(name)
+        combo.setCurrentIndex(index)
+        combo.activated.emit(index)
+
+    def _selected(self):
+        return self.window.form.picker.combo.currentText()
+
+    def _names(self):
+        combo = self.window.form.picker.combo
+        return [combo.itemText(index) for index in range(combo.count())]
+
+    def _save_two_cameras(self):
+        self._fill_form()
+        self._save_camera("Front")
+        form = self.window.form
+        form.host.setText("garage.local")
+        form.username.setText("viewer")
+        form.ssl.setChecked(True)
+        form.verify_ssl.setChecked(False)
+        form.channel.setValue(2)
+        self._save_camera("Garage")
+
+    def test_save_stores_the_camera_without_the_password(self):
+        self._fill_form()
+        self._save_camera("Front")
+        self.qsettings.sync()
+
+        self.assertEqual(
+            read_cameras(self.qsettings),
+            {"Front": Camera("camera.local", "admin", False, True, 0)},
+        )
+        self.assertEqual(self._selected(), "Front")
+        self.assertNotIn("hunter2", self.settings_file.read_text())
+
+    def test_the_default_name_is_the_host_and_a_nonzero_channel(self):
+        self._fill_form()
+        for channel, name in ((0, "camera.local"), (2, "camera.local channel 2")):
+            with self.subTest(channel=channel):
+                self.window.form.channel.setValue(channel)
+                self.prompt.return_value = ("", False)
+                self.window.form.picker.save_button.click()
+                self.assertEqual(self.prompt.call_args.kwargs["text"], name)
+
+    def test_the_default_name_is_the_selected_cameras(self):
+        self._fill_form()
+        self._save_camera("Front")
+        self._save_camera("Front")
+        self.assertEqual(self.prompt.call_args.kwargs["text"], "Front")
+
+    def test_the_default_name_does_not_replace_a_different_camera(self):
+        self._fill_form()
+        self._save_camera("camera.local")
+        for username, suggestion in (("viewer", "camera.local (2)"), ("guest", "camera.local (3)")):
+            with self.subTest(username):
+                self.window.form.username.setText(username)
+                self._save_camera(suggestion)
+                self.assertEqual(self.prompt.call_args.kwargs["text"], suggestion)
+
+    def test_save_needs_a_host(self):
+        save_button = self.window.form.picker.save_button
+        self.assertFalse(save_button.isEnabled())
+        self.window.form.host.setText("camera.local")
+        self.assertTrue(save_button.isEnabled())
+        self.window.form.host.setText("  ")
+        self.assertFalse(save_button.isEnabled())
+
+    def test_a_cancelled_or_blank_name_saves_nothing(self):
+        self._fill_form()
+        for answer in (("Front", False), ("  ", True)):
+            with self.subTest(answer=answer):
+                self.prompt.return_value = answer
+                self.window.form.picker.save_button.click()
+                self.assertEqual(self._names(), [])
+
+    def test_choosing_a_camera_fills_the_fields(self):
+        self._save_two_cameras()
+        form = self.window.form
+        for name, camera in (
+            ("Front", Camera("camera.local", "admin", False, True, 0)),
+            ("Garage", Camera("garage.local", "viewer", True, False, 2)),
+        ):
+            with self.subTest(name):
+                self._choose(name)
+                self.assertEqual(form.camera(), camera)
+                self.assertEqual(self._selected(), name)
+
+    def test_the_password_is_kept_for_another_channel_of_the_same_login(self):
+        self._fill_form()
+        self._save_camera("Channel 0")
+        self.window.form.channel.setValue(1)
+        self._save_camera("Channel 1")
+
+        self._choose("Channel 0")
+
+        self.assertEqual(self.window.form.password.text(), "hunter2")
+
+    def test_the_password_is_not_carried_to_a_different_login(self):
+        self._fill_form()
+        self._save_camera("Front")
+        form = self.window.form
+        for field, value in ((form.host, "other.local"), (form.username, "other")):
+            with self.subTest(value):
+                self._choose("Front")
+                field.setText(value)
+                form.password.setText("hunter2")
+
+                self._choose("Front")
+
+                self.assertEqual(form.password.text(), "")
+                self.assertIs(self.window.focusWidget(), form.password)
+
+    def test_the_password_is_not_carried_to_a_different_connection(self):
+        self._fill_form()
+        form = self.window.form
+        form.ssl.setChecked(True)
+        self._save_camera("Secure")
+        for box in (form.ssl, form.verify_ssl):
+            with self.subTest(box.text()):
+                self._choose("Secure")
+                box.setChecked(False)
+                self._save_camera(box.text())
+                self._choose("Secure")
+                form.password.setText("hunter2")
+
+                self._choose(box.text())
+
+                self.assertEqual(form.password.text(), "")
+
+    def test_editing_a_field_deselects_and_editing_it_back_reselects(self):
+        self._fill_form()
+        self._save_camera("Front")
+        form = self.window.form
+        edits = {
+            "host": (form.host.setText, "other.local", "camera.local"),
+            "username": (form.username.setText, "other", "admin"),
+            "ssl": (form.ssl.setChecked, True, False),
+            "verify_ssl": (form.verify_ssl.setChecked, False, True),
+            "channel": (form.channel.setValue, 1, 0),
+        }
+        for name, (write, changed, original) in edits.items():
+            with self.subTest(name):
+                write(changed)
+                self.assertEqual(form.picker.combo.currentIndex(), -1)
+                write(original)
+                self.assertEqual(self._selected(), "Front")
+
+    def test_choosing_one_of_two_equal_cameras_selects_it(self):
+        self._fill_form()
+        self._save_camera("First")
+        self._save_camera("Second")
+        self.window.form.host.setText("other.local")
+
+        self._choose("Second")
+
+        self.assertEqual(self._selected(), "Second")
+
+    def test_delete_removes_the_camera_and_keeps_the_fields(self):
+        self._save_two_cameras()
+        picker = self.window.form.picker
+
+        picker.delete_button.click()
+
+        self.assertEqual(self._names(), ["Front"])
+        self.assertEqual(list(read_cameras(self.qsettings)), ["Front"])
+        self.assertEqual(self.window.form.host.text(), "garage.local")
+        self.assertEqual(picker.combo.currentIndex(), -1)
+
+    def test_delete_is_disabled_with_nothing_selected(self):
+        picker = self.window.form.picker
+        self.assertFalse(picker.delete_button.isEnabled())
+        self._fill_form()
+        self._save_camera("Front")
+        self.assertTrue(picker.delete_button.isEnabled())
+        self.window.form.host.setText("other.local")
+        self.assertFalse(picker.delete_button.isEnabled())
+
+    def test_the_placeholder_says_whether_any_camera_is_saved(self):
+        picker = self.window.form.picker
+        self.assertEqual(picker.combo.placeholderText(), "None saved")
+        self._fill_form()
+        self._save_camera("Front")
+        self.assertEqual(picker.combo.placeholderText(), "Choose…")
+        picker.delete_button.click()
+        self.assertEqual(picker.combo.placeholderText(), "None saved")
+
+    def test_cameras_survive_a_reopen_with_the_matching_one_selected(self):
+        self._save_two_cameras()
+        self._choose("Front")
+        self.window.close()
+
+        self.window = self._window()
+
+        self.assertEqual(self._names(), ["Front", "Garage"])
+        self.assertEqual(self._selected(), "Front")
+
+    def test_a_name_with_a_slash_round_trips(self):
+        self._fill_form()
+        self._save_camera("Front / porch")
+        self.window.close()
+
+        self.window = self._window()
+
+        self.assertEqual(self._names(), ["Front / porch"])
+
+    def test_saving_under_an_existing_name_replaces_it(self):
+        self._fill_form()
+        self._save_camera("Front")
+        self.window.form.host.setText("other.local")
+        self._save_camera("Front")
+
+        self.assertEqual(self._names(), ["Front"])
+        self.assertEqual(read_cameras(self.qsettings)["Front"].host, "other.local")
+
+    def test_saved_cameras_do_not_change_the_window_width(self):
+        width = self.window.minimumSizeHint().width()
+        self._fill_form()
+        self._save_camera("Front")
+        self.window.close()
+
+        self.assertEqual(self._window().minimumSizeHint().width(), width)
+
+    def test_the_full_name_is_in_the_tooltip(self):
+        self._fill_form()
+        self._save_camera("Front")
+
+        self.assertEqual(self.window.form.picker.combo.toolTip(), "Front")
+
+    def test_a_long_name_does_not_widen_the_window(self):
+        self._fill_form()
+        _application.processEvents()
+        widths = (self.window.width(), self.window.minimumSizeHint().width())
+
+        self._save_camera("x" * 80)
+        _application.processEvents()
+
+        self.assertEqual((self.window.width(), self.window.minimumSizeHint().width()), widths)
 
 
 @unittest.skipUnless(HAS_QT, "PySide6 is not installed")
@@ -397,7 +648,7 @@ class LayoutTests(WindowTestCase):
         # The macOS style right-aligns form labels; the offscreen one does not.
         right = Qt.AlignmentFlag.AlignRight
         with patch.object(QFormLayout, "labelAlignment", return_value=right):
-            form = Form()
+            form = Form(self.qsettings)
 
         for layout in form.findChildren(QFormLayout):
             for row in range(layout.rowCount()):

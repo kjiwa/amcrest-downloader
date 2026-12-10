@@ -36,7 +36,7 @@ class Window(QMainWindow):
         self._warning = ""
 
         self._build_layout()
-        self.form.load(settings)
+        self.form.load()
         self.form.focus_first_empty()
         self._restore_geometry()
         self._start_worker()
@@ -44,7 +44,7 @@ class Window(QMainWindow):
         self._clear_results()
 
     def _build_layout(self) -> None:
-        self.form = Form()
+        self.form = Form(self._settings)
         self.results = Results()
         self.status = Status()
 
@@ -158,7 +158,7 @@ class Window(QMainWindow):
         except ValueError as e:
             self.status.error(str(e))
             return None
-        self.form.save(self._settings)
+        self.form.save()
         return request
 
     def _start(self, request: Request) -> None:
@@ -259,7 +259,7 @@ class Window(QMainWindow):
         self.status.cancelled(self._kept_segments)
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        self.form.save(self._settings)
+        self.form.save()
         self._settings.setValue("geometry", self.saveGeometry())
         self._worker.cancel()
         self._thread.quit()

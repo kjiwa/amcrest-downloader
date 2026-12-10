@@ -34,7 +34,8 @@ amcrest-downloader-gui
 ![Desktop app](assets/gui.png)
 
 Enter the camera details and a time range, select Find recordings, then Download and
-merge. Times are the camera's local time. The password is not saved, and neither is the
+merge. Times are the camera's local time. Select Save… to keep a camera under a name,
+then choose it from the Saved list. The password is not saved, and neither is the
 time range; the other fields and the window size are remembered.
 
 ## Usage

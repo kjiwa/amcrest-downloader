@@ -14,6 +14,7 @@ from PySide6.QtCore import QDateTime, QSettings, QTimeZone
 from PySide6.QtGui import QImage, QPalette
 from PySide6.QtWidgets import QApplication
 
+from amcrest_downloader.gui.cameras import Camera, write_cameras
 from amcrest_downloader.gui.window import Window
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,6 +38,13 @@ def _mock_camera() -> Iterator[int]:
 def _date_time(hour: int, minute: int) -> QDateTime:
     moment = datetime(2026, 9, 9, hour, minute)
     return QDateTime(moment.date(), moment.time(), QTimeZone.utc())
+
+
+def _saved_cameras(port: int) -> dict[str, Camera]:
+    return {
+        "Front door": Camera(f"127.0.0.1:{port}", "admin", False, True, 0),
+        "Garage": Camera("192.168.1.109", "admin", False, True, 0),
+    }
 
 
 def _fill_form(window: Window, port: int) -> None:
@@ -89,6 +97,7 @@ def main() -> None:
     app = QApplication(sys.argv)
     with tempfile.TemporaryDirectory(prefix="amcrest-") as temp_dir, _mock_camera() as port:
         settings = QSettings(str(Path(temp_dir) / "settings.ini"), QSettings.Format.IniFormat)
+        write_cameras(settings, _saved_cameras(port))
         window = Window(settings)
         window.show()
         try:
