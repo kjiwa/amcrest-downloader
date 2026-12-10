@@ -20,8 +20,12 @@ NOTICE_NAMES = {"av": "PyAV", "PySide6-Essentials": "PySide6"}
 # In the notices, "* Name (License)" lists a component and a ruled name heads its text.
 COMPONENT_RE = re.compile(r"^\* (.+?) \(([^()]*)\)$")
 TEXT_HEADING_RE = re.compile(r"^={78}\n(.+)\n={78}$", re.MULTILINE)
-# Their texts are the files beside the notices.
-GNU_LICENSE_RE = re.compile(r"L?GPL\b")
+# Their texts are the files beside the notices. An exception to one needs its own.
+GNU_LICENSE_RE = re.compile(r"L?GPL\b(?!.*Exception)")
+
+
+def _names(requirements: list[str]) -> set[str]:
+    return {re.split(r"[<>=~!;\[ ]", r, maxsplit=1)[0] for r in requirements}
 
 
 def _tracked_files(*patterns: str) -> list[Path]:
@@ -119,6 +123,10 @@ class InstallerTests(unittest.TestCase):
         self.project = pyproject["project"]
         self.app = pyproject["tool"]["briefcase"]["app"]["amcrest-downloader-gui"]
         self.requires = self.app["requires"]
+
+    def test_app_requires_every_package_the_gui_extra_does(self):
+        gui = self.project["optional-dependencies"]["gui"]
+        self.assertLessEqual(_names(gui), _names(self.requires))
 
     @unittest.skipUnless(_in_work_tree(), "the sdist has no packaging directory")
     def test_app_ships_every_license_it_is_distributed_under(self):
