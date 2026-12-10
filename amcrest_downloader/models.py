@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 
@@ -37,7 +37,7 @@ class TimeRange:
 
     @staticmethod
     def _to_camera_clock(moment: datetime, offset: timedelta) -> datetime:
-        return moment.astimezone(timezone.utc).replace(tzinfo=None) + offset
+        return moment.astimezone(UTC).replace(tzinfo=None) + offset
 
     def to_amcrest_format(self) -> tuple[str, str]:
         fmt = "%Y-%m-%d %H:%M:%S"

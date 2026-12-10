@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+Changed:
+
+- FFmpeg no longer needs to be installed. Segments are merged with the FFmpeg libraries
+  that come with the [PyAV](https://pypi.org/project/av/) dependency.
+- Python 3.12 or later is required.
+- G.711 audio is now re-encoded to AAC in `mkv` and `ts` output, as it already was in
+  `mp4`. `avi` and `mov` output keep it as is.
+
 ## 0.3.1
 
 Fixed: an `--output-file` without an extension now gets the `--output-format` extension,

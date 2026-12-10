@@ -1,6 +1,7 @@
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+import threading
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -14,6 +15,10 @@ from amcrest_downloader.models import Recording, TimeRange
 
 class AmcrestAuthError(Exception):
     """Raised when authentication with the camera fails."""
+
+
+class Cancelled(Exception):
+    """Raised when a download or merge is cancelled."""
 
 
 class AmcrestClient:
@@ -123,7 +128,7 @@ class AmcrestClient:
     def utc_offset(self) -> timedelta:
         """Offset of the camera clock from UTC, to the nearest 15 minutes."""
         camera_now = self.current_time()
-        utc_now = datetime.now(timezone.utc).replace(tzinfo=None)
+        utc_now = datetime.now(UTC).replace(tzinfo=None)
         quarter_hours = round((camera_now - utc_now).total_seconds() / 900)
         return timedelta(minutes=15 * quarter_hours)
 
@@ -283,7 +288,12 @@ class AmcrestClient:
             except Exception as e:
                 self._logger.warning(f"Failed to {action} finder {finder_id}: {e}")
 
-    def download_recording(self, recording: Recording, output_path: Path) -> None:
+    def download_recording(
+        self,
+        recording: Recording,
+        output_path: Path,
+        cancel: threading.Event | None = None,
+    ) -> None:
         self._logger.debug(f"Starting download: {recording.file_path} -> {output_path}")
         output_path.parent.mkdir(parents=True, exist_ok=True)
         part_path = output_path.with_name(f"{output_path.name}.part")
@@ -292,9 +302,9 @@ class AmcrestClient:
         url = self._build_url(endpoint)
 
         try:
-            self._stream_to_file(url, part_path)
+            self._stream_to_file(url, part_path, cancel)
             part_path.replace(output_path)
-        except AmcrestAuthError:
+        except (AmcrestAuthError, Cancelled):
             raise
         except Exception as e:
             raise RuntimeError(f"Failed to download recording: {e}") from e
@@ -302,12 +312,16 @@ class AmcrestClient:
             part_path.unlink(missing_ok=True)
         self._logger.info(f"Successfully downloaded: {output_path.name}")
 
-    def _stream_to_file(self, url: str, local_path: Path) -> None:
+    def _stream_to_file(
+        self, url: str, local_path: Path, cancel: threading.Event | None = None
+    ) -> None:
         with self._session.get(url, stream=True, timeout=self.DOWNLOAD_TIMEOUT) as response:
             self._raise_for_status(response)
 
             with open(local_path, "wb") as f:
                 for chunk in response.iter_content(chunk_size=self.CHUNK_SIZE):
+                    if cancel is not None and cancel.is_set():
+                        raise Cancelled("Download cancelled")
                     if chunk:
                         f.write(chunk)
 

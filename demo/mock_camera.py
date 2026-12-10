@@ -5,7 +5,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 
@@ -90,7 +90,7 @@ class MockCameraHandler(http.server.BaseHTTPRequestHandler):
         self._send_text(FOUND_RECORDINGS if first else "found=0\r\n")
 
     def _current_time(self, query: dict[str, list[str]]) -> None:
-        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
         self._send_text(f"result={now}\r\n")
 
     def _ok(self, query: dict[str, list[str]]) -> None:

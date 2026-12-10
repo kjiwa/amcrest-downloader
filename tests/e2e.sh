@@ -3,7 +3,6 @@ set -eu
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 readonly REPO_ROOT
-readonly OUTPUT_NAME="e2e.mp4"
 WORK_DIR=""
 
 # shellcheck source=demo/mock.sh
@@ -29,7 +28,7 @@ _download_clip() {
   AMCREST_PASSWORD=secret amcrest-downloader \
     --host 127.0.0.1 --port "$1" -u admin \
     --start 2026-09-09T08:00:00 --end 2026-09-09T08:30:00 \
-    --output-dir "$2" --output-file "$OUTPUT_NAME"
+    --output-dir "$2" --output-file "$3"
 }
 
 _verify_clip() {
@@ -48,8 +47,10 @@ main() {
   trap 'exit 143' TERM
   WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/amcrest-e2e.XXXXXX")
   mock_start "$WORK_DIR/mock.port"
-  _download_clip "$MOCK_PORT" "$WORK_DIR"
-  _verify_clip "$WORK_DIR/$OUTPUT_NAME"
+  for _main_format in mp4 mkv; do
+    _download_clip "$MOCK_PORT" "$WORK_DIR" "e2e.$_main_format"
+    _verify_clip "$WORK_DIR/e2e.$_main_format"
+  done
   printf 'e2e ok\n'
 }
 
