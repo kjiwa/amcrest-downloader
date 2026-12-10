@@ -69,12 +69,7 @@ jobs:
           pattern: installer-*
           merge-multiple: true
           path: installers/
-      - run: >-
-          gh release upload "$TAG" --clobber
-          installers/*
-          packaging/amcrest_downloader_gui/THIRD_PARTY_NOTICES.txt
-          packaging/amcrest_downloader_gui/GPL-3.0.txt
-          packaging/amcrest_downloader_gui/LGPL-3.0.txt
+      - run: gh release upload "$TAG" --clobber installers/* packaging/amcrest_downloader_gui/*.txt
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
