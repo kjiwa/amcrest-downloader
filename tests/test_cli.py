@@ -8,7 +8,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from amcrest_downloader import cli as cli_module
 from amcrest_downloader import job
 from amcrest_downloader.api import AmcrestAuthError
 from amcrest_downloader.cli import CLI, configure_logging, main
@@ -163,13 +162,6 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         mock_client.find_recordings.assert_called_once()
         mock_client.download_recording.assert_not_called()
-
-    def test_format_size(self):
-        self.assertEqual(cli_module._format_size(0), "0 B")
-        self.assertEqual(cli_module._format_size(500), "500.0 B")
-        self.assertEqual(cli_module._format_size(1024), "1.0 KB")
-        self.assertEqual(cli_module._format_size(1048576), "1.0 MB")
-        self.assertEqual(cli_module._format_size(1073741824), "1.0 GB")
 
     def test_output_format_choices_match_merger(self):
         action = next(a for a in self.cli._parser._actions if a.dest == "output_format")

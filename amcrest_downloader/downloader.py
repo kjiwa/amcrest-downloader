@@ -9,13 +9,14 @@ from amcrest_downloader.models import Recording
 
 
 class RecordingDownloader:
+    DEFAULT_MAX_CONCURRENT = 4
     DEFAULT_MAX_RETRIES = 3
     DEFAULT_BACKOFF_BASE = 1.0
 
     def __init__(
         self,
         client: AmcrestClient,
-        max_concurrent: int = 4,
+        max_concurrent: int = DEFAULT_MAX_CONCURRENT,
         max_retries: int = DEFAULT_MAX_RETRIES,
         backoff_base: float = DEFAULT_BACKOFF_BASE,
     ):
