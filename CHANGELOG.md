@@ -15,6 +15,9 @@ Changed:
 - G.711 audio is now re-encoded to AAC in `mkv` and `ts` output, as it already was in
   `mp4`. `avi` and `mov` output keep it as is.
 
+Fixed: segments kept after a failed merge are no longer deleted by a later run into the
+same folder. That run uses `.amcrest_download_2` instead.
+
 ## 0.3.1
 
 Fixed: an `--output-file` without an extension now gets the `--output-format` extension,

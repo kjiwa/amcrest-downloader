@@ -264,6 +264,13 @@ class FormTests(WindowTestCase):
             self.window.form.output_caption.text(), "Saves as merged_20260116_080000.mkv"
         )
 
+    def test_caption_names_the_file_that_will_be_written(self):
+        (self.temp_dir / "merged_20260116_080000.mp4").touch()
+        self._fill_form()
+        self.assertEqual(
+            self.window.form.output_caption.text(), "Saves as merged_20260116_080000_2.mp4"
+        )
+
     def test_settings_round_trip_without_the_password(self):
         self._fill_form()
         self.window.form.ssl.setChecked(True)

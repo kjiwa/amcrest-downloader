@@ -183,6 +183,7 @@ class Window(QMainWindow):
         self._folder = path.parent
         self._set_running(False)
         self.status.saved(path, self._warning)
+        self.form.update_output_caption()
 
     def _on_merge_failed(self, work_dir: str) -> None:
         self._kept_segments = self._folder = Path(work_dir)

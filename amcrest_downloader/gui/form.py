@@ -66,7 +66,7 @@ class Form(QWidget):
         layout.addWidget(self._time_group())
         layout.addWidget(self._output_group())
         self._connect_search_inputs()
-        self._update_output_caption()
+        self.update_output_caption()
 
     def _camera_group(self) -> QGroupBox:
         self.host = QLineEdit()
@@ -117,14 +117,18 @@ class Form(QWidget):
         self.keep_files = QCheckBox("Keep segments")
         self.output_caption = QLabel()
         self.output_caption.setWordWrap(True)
-        self.start.dateTimeChanged.connect(self._update_output_caption)
-        self.output_format.currentTextChanged.connect(self._update_output_caption)
 
         box, layout = _group("Output")
         layout.addRow("Folder", self._folder_row())
         layout.addRow("Format", self.output_format)
         layout.addRow("", self.keep_files)
         layout.addRow(self.output_caption)
+        for signal in (
+            self.start.dateTimeChanged,
+            self.folder.textChanged,
+            self.output_format.currentTextChanged,
+        ):
+            signal.connect(self.update_output_caption)
         return box
 
     def _folder_row(self) -> QHBoxLayout:
@@ -157,10 +161,11 @@ class Form(QWidget):
         ):
             signal.connect(self.search_inputs_changed)
 
-    def _update_output_caption(self) -> None:
+    def update_output_caption(self) -> None:
         start = self.start.dateTime().toPython()
         name = job.default_output_name(TimeRange(start, start), self.output_format.currentText())
-        self.output_caption.setText(f"Saves as {name}")
+        output_file = job.unused_path(Path(self.folder.text()) / name)
+        self.output_caption.setText(f"Saves as {output_file.name}")
 
     def request(self) -> Request:
         self._require_fields()
