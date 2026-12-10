@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, time
 from pathlib import Path
 
-from PySide6.QtCore import QDateTime, QSettings, Signal
+from PySide6.QtCore import QDateTime, QSettings, QStandardPaths, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -117,7 +117,8 @@ class Form(QWidget):
         return box
 
     def _folder_row(self) -> QHBoxLayout:
-        self.folder = QLineEdit()
+        downloads = QStandardPaths.StandardLocation.DownloadLocation
+        self.folder = QLineEdit(QStandardPaths.writableLocation(downloads))
         self.folder.setReadOnly(True)
         choose = QPushButton("Choose...")
         choose.clicked.connect(self._choose_folder)

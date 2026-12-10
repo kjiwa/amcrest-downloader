@@ -40,14 +40,15 @@ def _date_time(hour: int, minute: int) -> QDateTime:
     return QDateTime(moment.date(), moment.time())
 
 
-def _fill_form(window: Window, port: int, output_dir: str) -> None:
+def _fill_form(window: Window, port: int) -> None:
     form = window.form
     form.host.setText(f"127.0.0.1:{port}")
     form.username.setText("admin")
     form.password.setText("secret")
     form.start.setDateTime(_date_time(8, 0))
     form.end.setDateTime(_date_time(8, 30))
-    form.folder.setText(output_dir)
+    # Relative, so the image does not show where the script ran.
+    form.folder.setText("Downloads")
 
 
 def _wait_for(state: str, reached: Callable[[], bool], window: Window) -> None:
@@ -85,8 +86,9 @@ def main() -> None:
         window.resize(WIDTH, window.sizeHint().height())
         window.show()
         try:
-            _fill_form(window, port, temp_dir)
-            _download(window)
+            _fill_form(window, port)
+            with contextlib.chdir(temp_dir):
+                _download(window)
             _save_screenshot(window)
         finally:
             window.close()

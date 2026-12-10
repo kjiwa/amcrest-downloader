@@ -1,5 +1,6 @@
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QHeaderView,
     QLabel,
     QTableWidget,
     QTableWidgetItem,
@@ -41,7 +42,8 @@ class Results(QWidget):
         self.table.setHorizontalHeaderLabels(COLUMNS)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.caption = QLabel()
         self.caption.setWordWrap(True)
 
@@ -55,7 +57,6 @@ class Results(QWidget):
         for row, recording in enumerate(recordings):
             for column, text in enumerate(_cells(recording)):
                 self.table.setItem(row, column, QTableWidgetItem(text))
-        self.table.resizeColumnsToContents()
         self.caption.setText(_total(recordings))
 
     def clear(self) -> None:

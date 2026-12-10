@@ -19,7 +19,7 @@ from amcrest_downloader.models import Recording
 
 HAS_QT = importlib.util.find_spec("PySide6") is not None
 if HAS_QT:
-    from PySide6.QtCore import QDateTime, QEvent, QSettings
+    from PySide6.QtCore import QDateTime, QEvent, QSettings, QStandardPaths
     from PySide6.QtWidgets import QApplication
 
     from amcrest_downloader.gui.form import Form
@@ -180,6 +180,13 @@ class FormTests(WindowTestCase):
                 getattr(self.window.form, attribute).setText("")
                 with self.assertRaisesRegex(ValueError, f"^{label} is required"):
                     self.window.form.request()
+
+    def test_folder_defaults_to_downloads(self):
+        downloads = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.DownloadLocation
+        )
+        form = Form()
+        self.assertEqual(form.folder.text(), downloads)
 
     def test_end_before_start_is_rejected(self):
         self._fill_form()
