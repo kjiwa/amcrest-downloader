@@ -1,9 +1,10 @@
 Amcrest Downloader: third-party notices
 
-The Amcrest Downloader source code is MIT licensed. The macOS and Windows
-installers also contain the software below. Because that includes x264 and x265,
-each installer as a whole is distributed under the GNU General Public License,
-version 3. The license text is in GPL-3.0.txt, beside this file.
+The Amcrest Downloader source code is MIT licensed; the text is in its LICENSE
+file. The macOS and Windows installers also contain the software below. Because
+that includes x264 and x265, each installer as a whole is distributed under the
+GNU General Public License, version 3 (GPL-3.0.txt). The GNU Lesser General
+Public License, version 3, is in LGPL-3.0.txt.
 
   https://github.com/kjiwa/amcrest-downloader
 
@@ -59,6 +60,7 @@ with, such as OpenSSL and SQLite
   https://docs.python.org/3/license.html
 
 Qt for Python (PySide6, Shiboken6) and Qt (LGPL version 3)
+  Copyright (C) The Qt Company Ltd. and other contributors.
   https://download.qt.io/official_releases/QtForPython/
   https://download.qt.io/official_releases/qt/
   Qt is linked dynamically. You can replace its libraries inside the installed
@@ -85,5 +87,5 @@ certifi (Mozilla Public License 2.0)
 BeeWare Briefcase launcher (BSD 3-Clause)
   https://github.com/beeware/briefcase
 
-
-Each package's own license and copyright notice is installed with it.
+Each source archive and repository above holds that component's full license and
+copyright notice.

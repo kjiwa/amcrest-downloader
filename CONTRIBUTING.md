@@ -35,16 +35,14 @@ Retake it when the window changes.
 ## Installers
 
 ```sh
-uv run --python 3.15 --only-group package briefcase package --adhoc-sign
+uv run --python 3.15 --only-group package briefcase package --update --adhoc-sign
 ```
 
 Writes the installer for the current system, macOS or Windows, to `dist/`. CI builds both
 on every pull request, and each release attaches them.
 
-The installers pin PyAV in `[tool.briefcase]` because
-`packaging/amcrest_downloader_gui/THIRD_PARTY_NOTICES.txt` names the sources of the FFmpeg
-build inside it. To upgrade PyAV, change the pin, the dependency floor, and the notices
-together.
+To upgrade PyAV, change its pin in `[tool.briefcase]`, the dependency floor, and
+`packaging/amcrest_downloader_gui/THIRD_PARTY_NOTICES.txt` together.
 
 ```sh
 uv run --extra gui python scripts/render_icon.py

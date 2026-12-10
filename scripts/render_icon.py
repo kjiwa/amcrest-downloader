@@ -1,12 +1,13 @@
 """Write packaging/icon.icns and packaging/icon.ico, the installed app's icon. Needs macOS."""
 
 import os
+import struct
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QBuffer, QIODevice, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QLinearGradient, QPainter, QPolygonF
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -22,7 +23,7 @@ ARROW = QColor("#1d4aa8")
 # macOS draws its own shadow around a tile inset from the canvas; Windows icons fill it.
 MACOS_MARGIN = 100
 WINDOWS_MARGIN = 32
-ICO_SIZE = 256
+ICO_SIZES = (16, 24, 32, 48, 64, 256)
 
 
 def _draw_tile(painter: QPainter, margin: int) -> None:
@@ -78,12 +79,34 @@ def _write_icns() -> None:
         subprocess.run(["iconutil", "-c", "icns", "-o", str(ICNS), str(iconset)], check=True)
 
 
+def _png(image: QImage) -> bytes:
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    if not image.save(buffer, "PNG"):
+        raise SystemExit("Could not encode the icon")
+    return bytes(buffer.data())
+
+
+def _write_ico() -> None:
+    """Qt's ICO writer keeps one size, which Windows would shrink to fit the taskbar."""
+    images = [_png(render(size, WINDOWS_MARGIN)) for size in ICO_SIZES]
+    header = struct.pack("<HHH", 0, 1, len(images))
+    offset = len(header) + 16 * len(images)
+    entries = b""
+    for size, data in zip(ICO_SIZES, images, strict=True):
+        # The format stores a side of 256 as 0.
+        side = size % 256
+        entries += struct.pack("<BBBBHHII", side, side, 0, 0, 1, 32, len(data), offset)
+        offset += len(data)
+    ICO.write_bytes(header + entries + b"".join(images))
+
+
 def main() -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     app = QGuiApplication(sys.argv)
     ICNS.parent.mkdir(exist_ok=True)
     _write_icns()
-    _save(render(ICO_SIZE, WINDOWS_MARGIN), ICO)
+    _write_ico()
     app.quit()
     print(f"Wrote {ICNS.relative_to(ROOT)} and {ICO.relative_to(ROOT)}")
 

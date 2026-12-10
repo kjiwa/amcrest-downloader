@@ -110,11 +110,18 @@ class InstallerTests(unittest.TestCase):
     def setUp(self):
         pyproject = _pyproject()
         self.project = pyproject["project"]
-        self.requires = pyproject["tool"]["briefcase"]["app"]["amcrest-downloader-gui"]["requires"]
+        self.app = pyproject["tool"]["briefcase"]["app"]["amcrest-downloader-gui"]
+        self.requires = self.app["requires"]
 
     def test_app_requires_what_the_gui_extra_does(self):
         gui = self.project["optional-dependencies"]["gui"]
         self.assertLessEqual(set(gui), set(self.requires))
+
+    @unittest.skipUnless(_in_work_tree(), "the sdist has no packaging directory")
+    def test_app_ships_every_license_it_is_distributed_under(self):
+        self.assertIn("LICENSE", self.app["sources"])
+        for name in ("GPL-3.0.txt", "LGPL-3.0.txt"):
+            self.assertTrue((NOTICES.parent / name).is_file(), name)
 
     @unittest.skipUnless(_in_work_tree(), "the sdist has no packaging directory")
     def test_notices_name_the_pyav_build_the_app_pins(self):
