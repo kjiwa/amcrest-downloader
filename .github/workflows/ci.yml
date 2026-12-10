@@ -31,7 +31,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck libegl1 libxkbcommon0
       - if: runner.os == 'macOS'
         run: brew install shellcheck
       - run: pip install -e '.[gui]'
