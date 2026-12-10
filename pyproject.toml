@@ -59,6 +59,7 @@ bundle = "io.github.kjiwa"
 [tool.briefcase.app.amcrest-downloader-gui]
 formal_name = "Amcrest Downloader"
 sources = ["amcrest_downloader", "packaging/amcrest_downloader_gui", "LICENSE"]
+test_sources = ["packaging/tests"]
 # Exact because THIRD_PARTY_NOTICES.txt names what these versions bundle.
 requires = ["PySide6-Essentials==6.12.1", "av==19.0.2"]
 icon = "amcrest_downloader/gui/icon"

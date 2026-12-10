@@ -19,6 +19,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv run --python 3.15 --only-group package briefcase package --adhoc-sign --no-input
+      - run: uv run --python 3.15 --only-group package briefcase run --test --no-input
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer-${{ matrix.os }}

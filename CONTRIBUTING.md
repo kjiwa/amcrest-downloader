@@ -41,6 +41,8 @@ uv run --python 3.15 --only-group package briefcase package --update --adhoc-sig
 Writes the installer for the current system, macOS or Windows, to `dist/`. CI builds both
 on every pull request, and each release attaches them.
 
+`uv run --python 3.15 --only-group package briefcase run --test` smoke-tests the built app.
+
 To upgrade PyAV, change its pin in `[tool.briefcase]`, the dependency floor, and
 `packaging/amcrest_downloader_gui/THIRD_PARTY_NOTICES.txt` together.
 
