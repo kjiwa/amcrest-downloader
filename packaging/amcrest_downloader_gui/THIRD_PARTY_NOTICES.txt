@@ -59,7 +59,7 @@ Python (Python Software Foundation License), including the libraries it ships
 with, such as OpenSSL and SQLite
   https://docs.python.org/3/license.html
 
-Qt for Python (PySide6, Shiboken6) and Qt (LGPL version 3)
+Qt for Python (PySide6 6.12.1, Shiboken6) and Qt (LGPL version 3)
   Copyright (C) The Qt Company Ltd. and other contributors.
   https://download.qt.io/official_releases/QtForPython/
   https://download.qt.io/official_releases/qt/

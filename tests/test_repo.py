@@ -15,6 +15,8 @@ LEAK_RE = re.compile(r"/(?:Users|home)/([A-Za-z0-9_.-]+)")
 ALLOWED_USER = "user"
 INLINE_PYTHON_RE = re.compile(r"\bpython3? -c\b")
 NOTICES = ROOT / "packaging" / "amcrest_downloader_gui" / "THIRD_PARTY_NOTICES.txt"
+# What the notices call each requirement the app pins.
+NOTICE_NAMES = {"av": "PyAV", "PySide6-Essentials": "PySide6"}
 
 
 def _tracked_files(*patterns: str) -> list[Path]:
@@ -113,10 +115,6 @@ class InstallerTests(unittest.TestCase):
         self.app = pyproject["tool"]["briefcase"]["app"]["amcrest-downloader-gui"]
         self.requires = self.app["requires"]
 
-    def test_app_requires_what_the_gui_extra_does(self):
-        gui = self.project["optional-dependencies"]["gui"]
-        self.assertLessEqual(set(gui), set(self.requires))
-
     @unittest.skipUnless(_in_work_tree(), "the sdist has no packaging directory")
     def test_app_ships_every_license_it_is_distributed_under(self):
         self.assertIn("LICENSE", self.app["sources"])
@@ -124,11 +122,15 @@ class InstallerTests(unittest.TestCase):
             self.assertTrue((NOTICES.parent / name).is_file(), name)
 
     @unittest.skipUnless(_in_work_tree(), "the sdist has no packaging directory")
-    def test_notices_name_the_pyav_build_the_app_pins(self):
-        pins = [r.removeprefix("av==") for r in self.requires if r.startswith("av==")]
-        self.assertEqual(len(pins), 1)
-        self.assertIn(f"av>={pins[0]}", self.project["dependencies"])
-        self.assertIn(f"PyAV {pins[0]}", NOTICES.read_text())
+    def test_each_app_pin_matches_its_floor_and_the_notices(self):
+        pins = dict(r.split("==") for r in self.requires if "==" in r)
+        self.assertEqual(set(pins), set(NOTICE_NAMES))
+        floors = self.project["dependencies"] + self.project["optional-dependencies"]["gui"]
+        notices = NOTICES.read_text()
+        for name, version in pins.items():
+            with self.subTest(name):
+                self.assertIn(f"{name}>={version}", floors)
+                self.assertIn(f"{NOTICE_NAMES[name]} {version}", notices)
 
 
 if __name__ == "__main__":

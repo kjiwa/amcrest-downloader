@@ -25,7 +25,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-gui = ["PySide6-Essentials>=6.12"]
+gui = ["PySide6-Essentials>=6.12.1"]
 
 [project.urls]
 Homepage = "https://github.com/kjiwa/amcrest-downloader"
@@ -49,6 +49,9 @@ package = ["briefcase==0.4.8"]
 [tool.setuptools.packages.find]
 include = ["amcrest_downloader*"]
 
+[tool.setuptools.package-data]
+"amcrest_downloader.gui" = ["icon.icns", "icon.ico"]
+
 [tool.briefcase]
 project_name = "Amcrest Downloader"
 bundle = "io.github.kjiwa"
@@ -56,9 +59,9 @@ bundle = "io.github.kjiwa"
 [tool.briefcase.app.amcrest-downloader-gui]
 formal_name = "Amcrest Downloader"
 sources = ["amcrest_downloader", "packaging/amcrest_downloader_gui", "LICENSE"]
-# av is exact because THIRD_PARTY_NOTICES.txt names the source of its FFmpeg build.
-requires = ["PySide6-Essentials>=6.12", "av==19.0.2"]
-icon = "packaging/icon"
+# Exact because THIRD_PARTY_NOTICES.txt names what these versions bundle.
+requires = ["PySide6-Essentials==6.12.1", "av==19.0.2"]
+icon = "amcrest_downloader/gui/icon"
 
 [tool.briefcase.app.amcrest-downloader-gui.macOS]
 # PyAV publishes no universal2 wheel, and its arm64 wheel and PySide6 need macOS 14.
